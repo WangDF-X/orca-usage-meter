@@ -398,3 +398,37 @@ test('Claude context resolves model context window including [1m] suffix', async
   const context = await createSessionDetails().context({ id: 's1', host: 'local', provider: 'claude' }, [{ table }], new Map([[table, { id: transcript }]]));
   assert.equal(context.latest.limit, 1_000_000);
 });
+
+test('OpenCode TPS falls back to generation duration when buffered proxy flushes in a burst', { skip: !sqlite }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-opencode-tps-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'opencode.db');
+  const db = new sqlite.DatabaseSync(file);
+  try {
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, fork_session_id TEXT, time_created INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, time_created INTEGER, data TEXT);
+    `);
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('ses_buf', 'Buffered proxy', null, started);
+    const addMsg = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
+    // Buffered response: 10s wait, 10ms flush for 500 tokens (naive stream TPS would be 50,000 tok/s; actual gen TPS ~50 tok/s).
+    addMsg.run('a1', 'ses_buf', 1, 'assistant', started, JSON.stringify({
+      time: { created: started, firstToken: started + 9_990, streamed: started + 10_000, completed: started + 10_200 },
+      tokens: { input: 100, output: 500, reasoning: 0, cache: { read: 0, write: 0 } },
+    }));
+    // Normal short streaming response: 3s wait, 40ms stream for 5 tokens (125 tok/s, should NOT be flagged as buffered).
+    addMsg.run('a2', 'ses_buf', 2, 'assistant', started + 20_000, JSON.stringify({
+      time: { created: started + 20_000, firstToken: started + 23_000, streamed: started + 23_040, completed: started + 23_050 },
+      tokens: { input: 100, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+    }));
+  } finally {
+    db.close();
+  }
+  const table = asTable([]);
+  const files = new Map([[table, { id: file, table }]]);
+  const summary = { id: 'ses_buf', provider: 'opencode', host: 'local' };
+  const metrics = await createSessionDetails().performance(summary, [{ table }], files);
+  assert.equal(metrics.speed.samples, 2);
+  // (500 + 5) tokens / (10_000 + 40) ms = 50.2988... tok/s
+  assert.ok(metrics.speed.value > 50 && metrics.speed.value < 51, `expected ~50.3 tok/s, got ${metrics.speed.value}`);
+});

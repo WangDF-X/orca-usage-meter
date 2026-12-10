@@ -12,6 +12,10 @@ import { readAntigravityContext } from './antigravity-source.mjs';
 
 const TITLE_LIMIT = 16 << 20;
 const PREVIEW_MAX = 20;
+// Buffered or non-streaming proxies flush an entire response in milliseconds after a long wait,
+// making (streamed - firstToken) reflect buffer flush time rather than token generation.
+const BUFFERED_STREAM_TPS = 800;
+const BUFFERED_STREAM_SHARE = 0.25;
 const TURN_MARKERS = ['"task_complete"', '"turn_complete"'].map((marker) => Buffer.from(marker));
 const CLAUDE_TITLE_MARKERS = ['"custom-title"', '"summary"', '"user"'].map((marker) => Buffer.from(marker));
 
@@ -383,11 +387,19 @@ function readOpenCodeTimes(db, sessionId) {
     if (!Number.isFinite(row.started) || !Number.isFinite(row.completed) || row.completed <= row.started || !Number.isFinite(row.output)) continue;
     const measuredFirst = Number.isFinite(row.first) && row.first > row.started && row.first <= row.completed;
     const ended = Number.isFinite(row.streamed) && row.streamed <= row.completed ? row.streamed : null;
+    const tokens = row.output + (Number.isFinite(row.reasoning) ? row.reasoning : 0);
+    let streamMs = null;
+    if (measuredFirst && ended !== null && ended >= row.first) {
+      const rawStream = ended - row.first;
+      const genMs = ended - row.started;
+      const buffered = rawStream === 0 || (tokens > 0 && rawStream < genMs * BUFFERED_STREAM_SHARE && (tokens * 1000) / rawStream > BUFFERED_STREAM_TPS);
+      streamMs = buffered ? genMs : rawStream;
+    }
     samples.set(row.id, {
       firstMs: measuredFirst ? row.first - row.started : null,
       durationMs: row.completed - row.started,
-      streamMs: measuredFirst && ended > row.first ? ended - row.first : null,
-      tokens: row.output + (Number.isFinite(row.reasoning) ? row.reasoning : 0),
+      streamMs,
+      tokens,
     });
   }
   return samples;
