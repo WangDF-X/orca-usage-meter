@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { catalogContextWindow, resolveModelContextWindow } from '../core/model-context.mjs';
 import { createContextTimeline } from '../core/session-context.mjs';
 import { RecordTable } from '../core/table.mjs';
 import { homeDir, isTurnedOff, pathFor } from './paths.mjs';
@@ -180,7 +181,7 @@ function* generationMetadata(db) {
   }
 }
 
-export function readAntigravityContext(db) {
+export function readAntigravityContext(db, { catalog = null } = {}) {
   const timeline = createContextTimeline();
   const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('steps')").all().map(({ name }) => name));
   const steps = new Map();
@@ -232,7 +233,11 @@ export function readAntigravityContext(db) {
     const started = fields(model.get(9));
     const window = fields(started?.get(10));
     const estimate = count(window, 1);
-    const limit = count(window, 4);
+    const windowLimit = count(window, 4);
+    const modelId = modelName(text(model.get(21)), text(model.get(19)));
+    const overrideLimit = catalogContextWindow(modelId, catalog);
+    const modelLimit = resolveModelContextWindow(modelId, catalog);
+    const limit = overrideLimit ?? (modelLimit && (!Number.isFinite(windowLimit) || modelLimit > windowLimit) ? modelLimit : windowLimit);
     const estimated = estimate > 0;
     if (timeline.request(timestamp(started?.get(4)) ?? step?.at ?? 0, estimated ? estimate : tokens, limit, { grouped, estimated })) {
       composition = estimated ? contextBreakdown(window.get(3), estimate) : null;

@@ -85,82 +85,103 @@ p { margin: 0; }
 
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.card.session-card { padding: 14px; gap: 14px; }
-.card .session-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
-.session-summary { min-width: 0; container-type: inline-size; }
+.card.session-card { padding: 16px; gap: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.card .session-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 10px; }
+.session-summary { min-width: 0; container-type: inline-size; display: flex; flex-direction: column; gap: 12px; }
 .session-name { overflow-wrap: anywhere; }
-.session-header .session-name { font-size: 17px; font-weight: 650; line-height: 1.3; }
-.session-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-top: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.session-header .session-name { font-size: 17px; font-weight: 680; line-height: 1.3; letter-spacing: -0.015em; }
+.session-context { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 6px; font-size: 12px; overflow-wrap: anywhere; }
 #session-context { grid-column: 1 / -1; margin-top: 0; }
 .session-context[hidden] { display: none; }
-.session-agent { padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--fg); font-weight: 550; }
-.session-kpis { border-radius: 8px; background: var(--muted); }
+.session-agent { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--s1) 34%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--s1) 13%, var(--card)); color: var(--fg); font-size: 11px; font-weight: 600; letter-spacing: .01em; }
+.session-kpis { border-radius: 12px; border: 1px solid color-mix(in srgb, var(--border) 90%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--muted) 72%, var(--card)), color-mix(in srgb, var(--muted) 40%, var(--card))); overflow: hidden; }
 .session-kpi-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
-.session-kpi-row > div { padding: 10px 12px; min-width: 0; }
-.session-kpi-row > div + div { border-inline-start: 1px solid var(--border); }
-.session-token-row { grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border); }
-.session-token-row > div { padding-inline: clamp(6px, 3cqi, 12px); }
-.session-kpis dt, .session-detail dt, .session-activity-reading dt { color: var(--muted-fg); font-size: 12px; }
+.session-kpi-row > div { padding: 12px 14px; min-width: 0; transition: background-color .15s ease; }
+.session-kpi-row > div:hover { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.session-kpi-row > div + div { border-inline-start: 1px solid color-mix(in srgb, var(--border) 80%, transparent); }
+.session-token-row { grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent); background: color-mix(in srgb, var(--card) 35%, transparent); }
+.session-token-row > div { padding: 10px clamp(8px, 3cqi, 14px); }
+.session-kpis dt, .session-detail dt, .session-activity-reading dt { color: var(--muted-fg); font-size: 11.5px; font-weight: 500; }
 .session-kpis dd, .session-detail dd, .session-activity-reading dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.session-kpis dd { margin-top: 3px; font-size: clamp(18px, 8cqi, 24px); font-weight: 700; line-height: 1.2; }
-.session-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 8px; margin: 8px 0 0; }
-.session-performance-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding-block: 8px; border-block: 1px solid var(--border); }
-.session-performance-grid > div { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; padding-inline: 8px; }
-.session-performance-grid > div:first-child { padding-inline-start: 0; }
-.session-performance-grid > div + div { border-inline-start: 1px solid var(--border); }
-.session-performance-grid dd { font-size: 16px; font-weight: 650; line-height: 1.2; }
+.session-kpis dd { margin-top: 4px; font-size: clamp(19px, 8cqi, 25px); font-weight: 720; line-height: 1.15; letter-spacing: -0.02em; }
+.session-token-row dd { font-size: clamp(14px, 5.5cqi, 17px); font-weight: 650; letter-spacing: -0.01em; }
+.session-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 8px; margin: 10px 0 0; }
+.session-performance-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.session-performance-grid > div { display: flex; flex-direction: column; justify-content: space-between; gap: 5px; padding: 10px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--border) 72%, transparent); background: color-mix(in srgb, var(--card) 82%, transparent); transition: border-color .15s ease, background-color .15s ease; }
+.session-performance-grid > div:hover { border-color: color-mix(in srgb, var(--s3) 35%, var(--border)); background: var(--card); }
+.session-performance-grid dd { font-size: 16px; font-weight: 680; line-height: 1.2; letter-spacing: -0.01em; }
 @container (max-width: 240px) {
-  .session-performance-grid { grid-template-columns: minmax(0, 1fr); padding-block: 0; }
-  .session-performance-grid > div { flex-direction: row; align-items: baseline; padding: 6px 0; }
-  .session-performance-grid > div + div { border-inline-start: 0; border-top: 1px solid var(--border); }
+  .session-performance-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .session-performance-grid > div { flex-direction: row; align-items: baseline; padding: 8px 10px; }
   .session-performance-grid dd { text-align: end; }
 }
-.session-section { margin-top: 14px; }
-.session-section h3 { font-size: 13px; font-weight: 650; margin: 0; }
-.session-section-header { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; font-size: 12px; }
-details.session-section { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }
-.session-section summary { cursor: pointer; font-weight: 600; padding-block: 2px; }
-.session-section summary:hover { color: var(--fg); background: var(--accent); }
+.session-section { --section-accent: var(--s1); margin-top: 0; padding: 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--border) 82%, transparent); background: color-mix(in srgb, var(--muted) 26%, var(--card)); }
+.session-section--context { --section-accent: var(--s1); }
+.session-section--performance { --section-accent: var(--s3); }
+.session-section--activity { --section-accent: var(--s4); }
+.session-section--models { --section-accent: var(--s5); }
+.session-section-header { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; padding: 6px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--section-accent) 28%, var(--border)); background: linear-gradient(90deg, color-mix(in srgb, var(--section-accent) 14%, var(--card)) 0%, color-mix(in srgb, var(--muted) 68%, var(--card)) 100%); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 5%, transparent); font-size: 12px; }
+.session-section h3 { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 680; letter-spacing: .01em; color: var(--fg); margin: 0; }
+.session-section h3::before { content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--section-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--section-accent) 20%, transparent); flex: none; }
+.session-section-meta { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent); background: color-mix(in srgb, var(--card) 75%, transparent); font-size: 11px; font-variant-numeric: tabular-nums; }
+details.session-section { padding: 12px; margin-top: 0; }
+details.session-section > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 6px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--section-accent) 28%, var(--border)); background: linear-gradient(90deg, color-mix(in srgb, var(--section-accent) 14%, var(--card)) 0%, color-mix(in srgb, var(--muted) 68%, var(--card)) 100%); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 5%, transparent); font-size: 12.5px; font-weight: 680; letter-spacing: .01em; color: var(--fg); transition: border-color .15s ease, filter .15s ease; }
+details.session-section > summary::-webkit-details-marker { display: none; }
+details.session-section > summary::before { content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--section-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--section-accent) 20%, transparent); flex: none; }
+details.session-section > summary::after { content: "›"; margin-inline-start: auto; color: var(--muted-fg); font-size: 15px; line-height: 1; transition: transform .18s cubic-bezier(.2, 0, 0, 1), color .15s ease; }
+details.session-section[open] > summary::after { transform: rotate(90deg); color: var(--fg); }
+details.session-section > summary:hover { border-color: color-mix(in srgb, var(--section-accent) 45%, var(--border)); filter: brightness(1.04); }
 .session-section summary:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
-.session-context-reading { margin: 8px 0 0; }
-.session-context-reading dt, .session-context-percent { color: var(--muted-fg); font-size: 12px; }
-.session-context-reading dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
-.session-context-reading strong { font-size: 19px; }
-.session-context-percent { margin-inline-start: 8px; }
-.session-context-bar { display: flex; height: 6px; margin-top: 6px; overflow: hidden; border-radius: 4px; background: var(--muted); }
-.session-context-bar span { background: var(--s1); border-radius: inherit; }
-.session-context-composition { margin: 12px 0 0; }
-.session-context-composition h4 { margin: 0; font-size: 12px; font-weight: 600; }
-.session-context-composition figcaption { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 8px; }
-.session-context-composition .muted { font-size: 12px; }
-.mix.session-context-mix { justify-content: center; gap: 8px 16px; }
+.session-context-reading { margin: 12px 2px 0; }
+.session-context-reading dt { color: var(--muted-fg); font-size: 11.5px; font-weight: 500; }
+.session-context-reading dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2px; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+.session-context-reading strong { font-size: 20px; font-weight: 720; letter-spacing: -0.02em; }
+.session-context-percent { margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--s1) 30%, var(--border)); background: color-mix(in srgb, var(--s1) 13%, var(--card)); color: var(--fg); font-size: 11.5px; font-weight: 620; }
+.session-context-bar { display: flex; height: 8px; margin-top: 8px; padding: 1px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--muted) 88%, var(--border)); }
+.session-context-bar span { background: linear-gradient(90deg, var(--s1), color-mix(in srgb, var(--s1) 62%, var(--s5))); border-radius: inherit; transition: width .3s cubic-bezier(.2, 0, 0, 1); }
+.session-context-composition { margin: 12px 0 0; padding: 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--border) 72%, transparent); background: color-mix(in srgb, var(--card) 82%, transparent); }
+.session-context-composition h4 { margin: 0; font-size: 12px; font-weight: 650; }
+.session-context-composition figcaption { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.session-context-composition .muted { font-size: 11.5px; }
+.mix.session-context-mix { justify-content: center; gap: 10px 18px; }
 .session-context-ring { flex: 0 1 116px; min-width: 0; }
-.session-context-ring .mark:hover { filter: brightness(1.2); }
-.session-context-mix .legend { flex: 1 1 160px; min-width: 0; max-width: 300px; gap: 4px; }
-.session-context-mix .legend li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; white-space: normal; overflow-wrap: anywhere; }
+.session-context-ring .mark { transition: filter .15s ease; }
+.session-context-ring .mark:hover { filter: brightness(1.18); }
+.session-context-mix .legend { flex: 1 1 160px; min-width: 0; max-width: 300px; gap: 3px; }
+.session-context-mix .legend li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; padding: 2px 6px; border-radius: 6px; white-space: normal; overflow-wrap: anywhere; transition: background-color .15s ease; }
+.session-context-mix .legend li:hover { background: color-mix(in srgb, var(--accent) 70%, transparent); }
 .session-context-mix .legend .v { white-space: nowrap; }
-.session-context-coverage { margin-top: 8px; font-variant-numeric: tabular-nums; }
-.session-context-details { margin-top: 7px; }
-.session-context-details summary { color: var(--muted-fg); }
-.session-context-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; font-variant-numeric: tabular-nums; }
-.session-context-table :is(th, td) { padding: 5px 3px; border-bottom: 1px solid var(--border); text-align: end; overflow-wrap: anywhere; }
-.session-context-table th:first-child { width: 40%; text-align: start; }
+.session-context-coverage { margin-top: 10px; padding: 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--muted) 55%, transparent); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.session-context-details { margin-top: 10px; }
+.session-context-details summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border) 78%, transparent); background: color-mix(in srgb, var(--card) 75%, transparent); color: var(--muted-fg); font-size: 11.5px; font-weight: 600; transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+.session-context-details summary:hover { color: var(--fg); background: var(--card); border-color: color-mix(in srgb, var(--s1) 30%, var(--border)); }
+.session-context-table { width: 100%; margin-top: 8px; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; font-variant-numeric: tabular-nums; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--border) 72%, transparent); background: color-mix(in srgb, var(--card) 82%, transparent); overflow: hidden; }
+.session-context-table :is(th, td) { padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent); text-align: end; overflow-wrap: anywhere; }
+.session-context-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.session-context-table tbody tr { transition: background-color .15s ease; }
+.session-context-table tbody tr:hover { background: color-mix(in srgb, var(--accent) 65%, transparent); }
+.session-context-table th:first-child { width: 42%; text-align: start; }
 .session-context-table th { font-weight: 500; }
-.session-context-table thead { color: var(--muted-fg); }
+.session-context-table thead th { background: color-mix(in srgb, var(--muted) 55%, transparent); color: var(--muted-fg); font-size: 11px; font-weight: 600; }
 .session-context-table td:last-child { font-weight: 650; }
-.session-context-marker { display: block; color: var(--muted-fg); }
-.session-activity-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: 12px; }
-.session-activity-bars { display: grid; grid-template-columns: repeat(var(--bars), minmax(0, 1fr)); align-items: end; gap: 4px; height: 42px; margin-top: 6px; }
-.session-activity-bars i { height: max(1px, var(--height)); background: var(--s1); border-radius: 2px 2px 0 0; opacity: .55; }
-.session-activity-bars .recent { opacity: 1; }
-.session-activity-reading { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; }
-.session-activity-reading > div { display: flex; align-items: baseline; gap: 5px; }
-.session-activity-reading dd { font-weight: 650; }
-.session-models { margin: 6px 0 0; padding-inline-start: 24px; font-size: 12px; }
-.session-models li::marker { color: var(--muted-fg); font-variant-numeric: tabular-nums; }
-.session-model { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding-block: 4px; }
-.session-model span { overflow-wrap: anywhere; }
-.session-model strong { font-variant-numeric: tabular-nums; }
+.session-context-marker { display: inline-block; margin-top: 3px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--s4) 15%, transparent); border: 1px solid color-mix(in srgb, var(--s4) 32%, transparent); color: var(--s4); font-size: 10.5px; font-weight: 600; }
+.session-activity-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin-top: 4px; padding-inline: 2px; font-size: 11px; }
+.session-activity-bars { display: grid; grid-template-columns: repeat(var(--bars), minmax(0, 1fr)); align-items: end; gap: 4px; height: 54px; margin-top: 10px; padding: 8px 8px 4px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--border) 68%, transparent); background: color-mix(in srgb, var(--card) 82%, transparent); }
+.session-activity-bars i { height: max(2px, var(--height)); background: linear-gradient(180deg, var(--s1), color-mix(in srgb, var(--s1) 65%, var(--s4))); border-radius: 3px 3px 1px 1px; opacity: .52; transition: opacity .15s ease, filter .15s ease; }
+.session-activity-bars i:hover { opacity: .88; filter: brightness(1.1); }
+.session-activity-bars .recent { opacity: 1; background: linear-gradient(180deg, var(--s4), color-mix(in srgb, var(--s4) 55%, var(--s1))); }
+.session-activity-reading { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.session-activity-reading > div { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border) 72%, transparent); background: color-mix(in srgb, var(--card) 82%, transparent); }
+.session-activity-reading dd { font-weight: 680; font-size: 12.5px; }
+.session-models { list-style: none; counter-reset: session-rank; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.session-models li { counter-increment: session-rank; padding: 7px 10px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: color-mix(in srgb, var(--card) 84%, transparent); transition: border-color .15s ease, background-color .15s ease, transform .15s ease; }
+.session-models li:hover { border-color: color-mix(in srgb, var(--s5) 36%, var(--border)); background: var(--card); }
+.session-model { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-block: 0; }
+.session-model::before { content: counter(session-rank); display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 85%, transparent); color: var(--muted-fg); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; flex: none; }
+.session-models li:first-child .session-model::before { background: color-mix(in srgb, var(--s5) 18%, var(--card)); border: 1px solid color-mix(in srgb, var(--s5) 36%, var(--border)); color: var(--fg); }
+.session-model-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; overflow-wrap: anywhere; font-weight: 520; }
+.session-model-provider { font-size: 10.5px; font-weight: 550; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--muted) 72%, var(--card)); color: var(--muted-fg); }
+.session-model strong { font-variant-numeric: tabular-nums; font-weight: 680; font-size: 12.5px; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .scroll-x { overflow-x: auto; }
 .pill { font-size: 11px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; color: var(--muted-fg); }
@@ -442,14 +463,15 @@ dialog .icon-btn { margin-left: 0; }
 #session-picker footer .link-btn { margin-right: auto; }
 #session-picker footer .filter-btn { min-height: 30px; }
 #session-picker button:disabled { opacity: .5; cursor: default; }
-.session-search { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; }
-.session-results { min-height: 0; overflow: auto; display: grid; gap: 4px; }
-.session-choice { display: grid; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--fg); text-align: start; font: inherit; cursor: pointer; }
+.session-search { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg); font: inherit; transition: border-color .15s ease, box-shadow .15s ease; }
+.session-search:focus { border-color: color-mix(in srgb, var(--s1) 60%, var(--border)); }
+.session-results { min-height: 0; overflow: auto; display: grid; gap: 6px; }
+.session-choice { display: grid; min-width: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--muted) 24%, var(--card)); color: var(--fg); text-align: start; font: inherit; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
 .session-choice:hover, .session-choice[aria-pressed="true"] { background: var(--accent); }
-.session-choice[aria-pressed="true"] { border-color: var(--s1); }
+.session-choice[aria-pressed="true"] { border-color: color-mix(in srgb, var(--s1) 65%, var(--border)); background: color-mix(in srgb, var(--s1) 10%, var(--card)); }
 .session-choice:focus-visible, .session-search:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
 .session-choice b { font-weight: 650; }
-.session-choice .session-context { margin-top: 3px; }
+.session-choice .session-context { margin-top: 4px; }
 .dlg-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 60px; }
 .impact { font-size: 14px; }
 .src-list { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
@@ -2635,7 +2657,11 @@ function renderSessionUsage() {
   const activity = summary.activity ? renderSessionActivity(summary.activity) : ''
   const modelsOpen = $('session-models')?.open ?? true
   const focused = document.activeElement?.id
-  const models = (summary.byModel ?? []).map(({ model, total }) => `<li><div class="session-model"><span>${esc(model || t('chart.unknown'))}</span><strong title="${esc(exact(total))}">${esc(compact(total))}</strong></div></li>`).join('')
+  const models = (summary.byModel ?? []).map(({ model, provider, total }) => {
+    const label = esc(model || t('chart.unknown'))
+    const badge = provider ? `<span class="session-model-provider">${esc(provider)}</span>` : ''
+    return `<li><div class="session-model"><span class="session-model-name">${label}${badge}</span><strong title="${esc(exact(total))}">${esc(compact(total))}</strong></div></li>`
+  }).join('')
   el.innerHTML = `<div class="session-kpis">
       <dl class="session-kpi-row">
         ${tokenKpi(t('session.totalTokens'), summary.total)}
@@ -2648,7 +2674,7 @@ function renderSessionUsage() {
     ${renderContextUsage(summary.context)}
     ${renderSessionPerformance(summary.performance)}
     ${activity}
-    ${models ? `<details class="session-section" id="session-models"${modelsOpen ? ' open' : ''}><summary id="session-model-toggle">${esc(t('session.modelRanking'))}</summary><ol class="session-models">${models}</ol></details>` : ''}`
+    ${models ? `<details class="session-section session-section--models" id="session-models"${modelsOpen ? ' open' : ''}><summary id="session-model-toggle">${esc(t('session.modelRanking'))}</summary><ol class="session-models">${models}</ol></details>` : ''}`
   if (['session-model-toggle', 'session-context-turn-toggle'].includes(focused)) $(focused)?.focus()
 }
 
@@ -2686,7 +2712,7 @@ function renderContextMix(tokens, composition, estimated) {
 
 function renderContextUsage(context) {
   const heading = `<h3 id="session-context-heading">${esc(t('session.context'))}</h3>`
-  if (!context) return `<section class="session-section" aria-labelledby="session-context-heading"><div class="session-section-header">${heading}<span class="muted">${esc(t('session.noContext'))}</span></div></section>`
+  if (!context) return `<section class="session-section session-section--context" aria-labelledby="session-context-heading"><div class="session-section-header">${heading}<span class="session-section-meta muted">${esc(t('session.noContext'))}</span></div></section>`
   const { latest: { tokens, limit, estimated }, turns, compactions, composition } = context
   const exact = (value) => value.toLocaleString(getLocale())
   const tokenValue = (value, approximate = false) => value === null ? '—' : `<span title="${esc(exact(value))}">${approximate ? '≈' : ''}${esc(compact(value))}</span>`
@@ -2696,8 +2722,8 @@ function renderContextUsage(context) {
       <th scope="row">${esc(t('session.contextTurn', { n: exact(number) }))}${count ? `<span class="session-context-marker">${esc(t('session.contextCompacted'))}${count > 1 ? ` ×${esc(exact(count))}` : ''}</span>` : ''}</th>
       <td>${tokenValue(first, firstEstimated)}</td><td>${tokenValue(peak, peakEstimated)}</td>
     </tr>`).join('')
-  return `<section class="session-section" aria-labelledby="session-context-heading">
-    <div class="session-section-header">${heading}${compactions ? `<span class="muted">${esc(t('session.contextCompactions', { n: exact(compactions) }))}</span>` : ''}</div>
+  return `<section class="session-section session-section--context" aria-labelledby="session-context-heading">
+    <div class="session-section-header">${heading}${compactions ? `<span class="session-section-meta muted">${esc(t('session.contextCompactions', { n: exact(compactions) }))}</span>` : ''}</div>
     <dl class="session-context-reading">
       <dt>${esc(t('session.contextLatest'))}</dt>
       <dd><strong>${tokenValue(tokens, estimated)}</strong>${limit ? `<span class="muted"> / ${tokenValue(limit)}</span><span class="session-context-percent">${esc(percent)}</span>` : `<span class="muted"> Tokens</span>`}</dd>
@@ -2717,8 +2743,8 @@ function renderSessionPerformance(performance) {
   const time = (ms) => ms >= 1000 ? t('session.seconds', { n: number(ms / 1000, 2) }) : t('session.millis', { n: number(ms, 0) })
   const item = (label, metric, format, hint = '') => `<div${hint ? ` title="${esc(hint)}"` : ''}><dt>${esc(t(label))}</dt><dd>${metric ? esc(format(metric.value)) : '—'}</dd></div>`
   const label = performance ? t('session.samples', { n: number(sampleCount, 0) }) : t('session.noPerformance')
-  return `<section class="session-section" aria-labelledby="session-performance">
-    <div class="session-section-header">${heading}<span class="muted">${esc(label)}</span></div>
+  return `<section class="session-section session-section--performance" aria-labelledby="session-performance">
+    <div class="session-section-header">${heading}<span class="session-section-meta muted">${esc(label)}</span></div>
     ${performance ? `<dl class="session-detail session-performance-grid">
       ${item('session.ttft', first, time)}
       ${item(kind === 'turn' ? 'session.turnTps' : 'session.generationTps', speed, (value) => t('session.tokPerSecond', { n: number(value, 1) }), kind === 'turn' ? t('session.turnTpsNote') : '')}
@@ -2737,7 +2763,7 @@ function renderSessionActivity({ unit, width, buckets }) {
   const group = t(unit === 'minute' ? 'session.byMinute' : 'session.byDay', { n: width })
   const label = (bucket) => `${time(bucket.at)} · ${t('hero.tokensTitle', { count: bucket.total.toLocaleString(getLocale()) })}`
   const bars = buckets.map((bucket) => `<i${bucket === latest ? ' class="recent"' : ''} style="--height:${peak.total ? (100 * bucket.total / peak.total).toFixed(1) : 0}%" title="${esc(label(bucket))}"></i>`).join('')
-  return `<section class="session-section" aria-labelledby="session-activity">
+  return `<section class="session-section session-section--activity" aria-labelledby="session-activity">
     <div class="session-section-header"><h3 id="session-activity">${esc(t('session.activity'))}</h3></div>
     <div class="session-activity-bars" aria-hidden="true" title="${esc(group)}" style="--bars:${buckets.length}">${bars}</div>
     <div class="session-activity-row muted" aria-hidden="true"><span>${esc(time(buckets[0].at))}</span>${buckets.length > 1 ? `<span>${esc(time(latest.at))}</span>` : ''}</div>

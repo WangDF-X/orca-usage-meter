@@ -86,7 +86,7 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
   assert.deepEqual(samples.duration, { value: 4_500, samples: 2 });
   assert.equal(samples.speed.value, 40 / 6);
   const context = await details.context(summary, index.parts(summary.key), new Map(refreshed.sources.map((file) => [file.table, file])));
-  assert.deepEqual(context.latest, { at: next, tokens: 190, limit: 512_000, estimated: true });
+  assert.deepEqual(context.latest, { at: next, tokens: 190, limit: 1_000_000, estimated: true });
   assert.deepEqual(context.composition, { injected: 70, history: 100, tooling: 20 });
   assert.equal(context.compactions, 1);
   assert.deepEqual(context.turns, [

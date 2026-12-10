@@ -339,3 +339,62 @@ test('Claude titles fall back to transcript custom-title, summary, or first prom
   assert.equal(titles.get(sessionKey('claude', 'local', 's2')), 'Summary wins over prompt');
   assert.equal(titles.get(sessionKey('claude', 'local', 's3')), 'Fallback prompt tit…');
 });
+
+test('OpenCode session models split same model across different providers and resolve context window', { skip: !sqlite }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-opencode-models-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'opencode.db');
+  const db = new sqlite.DatabaseSync(file);
+  try {
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, fork_session_id TEXT, time_created INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, time_created INTEGER, data TEXT);
+    `);
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('ses_split', 'Split providers', null, started);
+    const addMsg = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
+    addMsg.run('u1', 'ses_split', 1, 'user', started, JSON.stringify({ text: 'hello' }));
+    addMsg.run('a1', 'ses_split', 2, 'assistant', started + 1000, JSON.stringify({
+      model: { id: 'gpt-6.2-sol', providerID: 'ag-oa' },
+      tokens: { input: 300, output: 100, reasoning: 50, cache: { read: 550, write: 0 } },
+    }));
+    addMsg.run('a2', 'ses_split', 3, 'assistant', started + 2000, JSON.stringify({
+      model: { id: 'gpt-6.2-sol', providerID: 'openai' },
+      tokens: { input: 200, output: 50, reasoning: 0, cache: { read: 150, write: 0 } },
+    }));
+    addMsg.run('a3', 'ses_split', 4, 'assistant', started + 3000, JSON.stringify({
+      model: { id: 'claude-opus-4-8', providerID: 'agentrouter' },
+      tokens: { input: 400, output: 100, reasoning: 0, cache: { read: 1_500, write: 0 } },
+    }));
+  } finally {
+    db.close();
+  }
+  const table = asTable([]);
+  const files = new Map([[table, { id: file, table }]]);
+  const summary = { id: 'ses_split', provider: 'opencode', host: 'local' };
+  const details = createSessionDetails();
+  const byModel = await details.models(summary, [{ table }], files);
+  assert.deepEqual(
+    byModel.map(({ model, provider, total }) => ({ model, provider, total })),
+    [
+      { model: 'claude-opus-4-8', provider: 'agentrouter', total: 2_000 },
+      { model: 'gpt-6.2-sol', provider: 'ag-oa', total: 1_000 },
+      { model: 'gpt-6.2-sol', provider: 'openai', total: 400 },
+    ],
+  );
+  const context = await details.context(summary, [{ table }], files);
+  assert.equal(context.latest.limit, 1_000_000, 'claude-opus-4-8 resolves to 1M context window');
+});
+
+test('Claude context resolves model context window including [1m] suffix', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-claude-limit-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const transcript = path.join(dir, 'claude.jsonl');
+  const rows = [
+    { type: 'user', uuid: 'u1', sessionId: 's1', timestamp: new Date(started).toISOString(), message: { content: 'hi' } },
+    { type: 'assistant', sessionId: 's1', timestamp: new Date(started + 1000).toISOString(), message: { id: 'm1', model: 'claude-sonnet-4-5[1m]', usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 } } },
+  ];
+  await fs.writeFile(transcript, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const table = asTable([]);
+  const context = await createSessionDetails().context({ id: 's1', host: 'local', provider: 'claude' }, [{ table }], new Map([[table, { id: transcript }]]));
+  assert.equal(context.latest.limit, 1_000_000);
+});

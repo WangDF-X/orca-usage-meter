@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
+import { DEFAULT_CATALOG, estimateCostUsd } from '../core/pricing.mjs';
 import { parseJson } from '../core/records.mjs';
 import { sessionKey } from '../core/sessions.mjs';
 import { summarizePerformance } from '../core/session-performance.mjs';
+import { modelKey } from './opencode-db.mjs';
 import { pathFor } from './paths.mjs';
 import { sqliteFileKey } from './sqlite-files.mjs';
 import { readTranscript } from './transcript-files.mjs';
@@ -18,6 +20,7 @@ export function createSessionDetails(platform = process.platform) {
   const indexes = new Map();
   const timing = new Map();
   const contexts = new Map();
+  const modelBreakdowns = new Map();
 
   async function titles(files, folders) {
     const jobs = new Map();
@@ -149,16 +152,17 @@ export function createSessionDetails(platform = process.platform) {
     return summarizePerformance(samples.values(), isTurn ? 'turn' : 'generation');
   }
 
-  async function context(summary, parts, files) {
+  async function context(summary, parts, files, catalog = null) {
     const { provider, host, id } = summary;
     if (host !== 'local') return null;
     const pathsOfSession = new Set(parts.map(({ table }) => files.get(table)?.id).filter((file) => file && paths.isAbsolute(file)));
+    const catalogVersion = catalog?.version ?? '';
     const reports = await Promise.all([...pathsOfSession].map((file) => {
-      const key = JSON.stringify([file, id]);
-      if (provider === 'opencode') return fromDb(contexts, key, file, (db) => readOpenCodeContext(db, id));
-      if (provider === 'antigravity') return fromDb(contexts, key, file, readAntigravityContext);
+      const key = JSON.stringify([file, id, catalogVersion]);
+      if (provider === 'opencode') return fromDb(contexts, key, file, (db) => readOpenCodeContext(db, id, { catalog }));
+      if (provider === 'antigravity') return fromDb(contexts, key, file, (db) => readAntigravityContext(db, { catalog }));
       if ((provider === 'claude' || provider === 'codex') && /\.jsonl(?:\.zst)?$/i.test(file)) {
-        return fileMemo(contexts, key, () => transcriptKey(file), () => readTranscriptContext(file, provider, id));
+        return fileMemo(contexts, key, () => transcriptKey(file), () => readTranscriptContext(file, provider, id, { catalog }));
       }
       return null;
     }));
@@ -167,7 +171,48 @@ export function createSessionDetails(platform = process.platform) {
     return reports.filter(Boolean).sort((a, b) => b.latest.at - a.latest.at || b.turns.length - a.turns.length)[0] ?? null;
   }
 
-  return { titles, performance, context };
+  async function models(summary, parts, files, catalog = DEFAULT_CATALOG) {
+    const { provider, host, id } = summary;
+    if (host !== 'local' || provider !== 'opencode') return null;
+    const pathsOfSession = new Set(parts.map(({ table }) => files.get(table)?.id).filter((file) => file && paths.isAbsolute(file)));
+    if (!pathsOfSession.size) return null;
+    const lists = await Promise.all([...pathsOfSession].map((file) =>
+      fromDb(modelBreakdowns, JSON.stringify([file, id]), file, (db) => readOpenCodeModelRows(db, id)),
+    ));
+    while (modelBreakdowns.size > 24) modelBreakdowns.delete(modelBreakdowns.keys().next().value);
+    const unique = new Map();
+    for (const rows of lists) {
+      for (const row of rows ?? []) {
+        const prev = unique.get(row.id);
+        if (!prev || row.ms < prev.ms) unique.set(row.id, row);
+      }
+    }
+    if (!unique.size) return null;
+    const buckets = new Map();
+    for (const row of unique.values()) {
+      const key = JSON.stringify([row.provider, row.model]);
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { model: row.model, provider: row.provider, total: 0, costUsd: null, hasUnpriced: false };
+        buckets.set(key, bucket);
+      }
+      const tokens = row.input + row.output + row.cacheRead;
+      bucket.total += tokens;
+      const cost = estimateCostUsd({
+        model: modelKey(row.provider || undefined, row.model || undefined),
+        input: row.input,
+        output: row.output,
+        cacheRead: row.cacheRead,
+        cacheWrite: row.cacheWrite,
+        cacheWrite1h: 0,
+      }, catalog ?? DEFAULT_CATALOG);
+      if (cost === null) bucket.hasUnpriced = true;
+      else bucket.costUsd = (bucket.costUsd ?? 0) + cost;
+    }
+    return [...buckets.values()].sort((a, b) => b.total - a.total || a.model.localeCompare(b.model) || a.provider.localeCompare(b.provider));
+  }
+
+  return { titles, performance, context, models };
 }
 
 function cleanTitle(title) {
@@ -269,6 +314,48 @@ async function fileMemo(cache, key, stat, read) {
     cache.delete(key);
     return null;
   }
+}
+
+function readOpenCodeModelRows(db, sessionId) {
+  const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all().map(({ name }) => name));
+  const v2 = tables.has('session_message') && tables.has('session_v2');
+  if (!v2 && !(tables.has('message') && tables.has('session'))) return [];
+  const source = v2
+    ? `session_message AS m JOIN session_v2 AS s ON s.id = m.session_id
+       WHERE m.type = 'assistant' AND (s.fork_session_id IS NULL OR m.time_created >= s.time_created)`
+    : "message AS m WHERE json_extract(m.data, '$.role') = 'assistant'";
+  const sql = `
+    SELECT m.id, m.time_created AS ms,
+           json_extract(m.data, '${v2 ? '$.model.id' : '$.modelID'}') AS modelId,
+           json_extract(m.data, '${v2 ? '$.model.providerID' : '$.providerID'}') AS providerId,
+           json_extract(m.data, '$.tokens.input') AS input,
+           json_extract(m.data, '$.tokens.output') AS output,
+           json_extract(m.data, '$.tokens.reasoning') AS reasoning,
+           json_extract(m.data, '$.tokens.cache.read') AS cacheRead,
+           json_extract(m.data, '$.tokens.cache.write') AS cacheWrite
+    FROM ${source} AND m.session_id = ?
+  `;
+  const floor = Date.UTC(2020, 0, 1);
+  const ceiling = Date.UTC(new Date().getUTCFullYear() + 2, 0, 1);
+  const count = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const out = [];
+  for (const row of db.prepare(sql).iterate(sessionId)) {
+    if (row.input === null && row.output === null && row.reasoning === null && row.cacheRead === null && row.cacheWrite === null) continue;
+    if (!Number.isFinite(row.ms) || row.ms < floor || row.ms >= ceiling) continue;
+    const model = typeof row.modelId === 'string' && row.modelId.trim() ? row.modelId.trim() : 'unknown';
+    const provider = typeof row.providerId === 'string' ? row.providerId.trim() : '';
+    out.push({
+      id: row.id,
+      ms: row.ms,
+      model,
+      provider,
+      input: count(row.input),
+      output: count(row.output) + count(row.reasoning),
+      cacheRead: count(row.cacheRead),
+      cacheWrite: count(row.cacheWrite),
+    });
+  }
+  return out;
 }
 
 function readOpenCodeTimes(db, sessionId) {

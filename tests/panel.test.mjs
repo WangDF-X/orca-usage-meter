@@ -156,7 +156,7 @@ test('picker safely renders titles and the selected session stays independent of
       ...session, input: 300, output: 200, cacheRead: 1000, total: 1500, costUsd: 0.12,
       firstAt: session.latestAt - 300_000, records: 2,
       activity: { unit: 'minute', width: 5, buckets: [{ at: session.latestAt - 300_000, total: 1000 }, { at: session.latestAt, total: 500 }] },
-      byModel: [{ model: 'opencode/gpt-5.4', total: 1000, costUsd: 0.08 }, { model: 'opencode/gpt-5.3', total: 500, costUsd: 0.04 }],
+      byModel: [{ model: 'opencode/gpt-5.4', provider: 'opencode', total: 1000, costUsd: 0.08 }, { model: 'opencode/gpt-5.3', total: 500, costUsd: 0.04 }],
       performance: { kind: 'generation', sampleCount: 2, first: { value: 650, samples: 2 }, speed: { value: 125, samples: 1 }, duration: null },
       context: {
         latest: { tokens: 68_000, limit: 200_000 }, composition, compactions: 1,
@@ -181,7 +181,7 @@ test('picker safely renders titles and the selected session stays independent of
   assert.doesNotMatch(get('session-summary').innerHTML, /Cache write|session-token-toggle/)
   assert.match(get('session-summary').innerHTML, /<dt>Latest<\/dt><dd>500<\/dd>/)
   assert.match(get('session-summary').innerHTML, /id="session-models" open><summary[^>]*>Model usage ranking<\/summary>/)
-  assert.match(get('session-summary').innerHTML, /<ol class="session-models">.*opencode\/gpt-5\.4.*opencode\/gpt-5\.3.*<\/ol>/)
+  assert.match(get('session-summary').innerHTML, /<ol class="session-models">.*opencode\/gpt-5\.4<span class="session-model-provider">opencode<\/span>.*opencode\/gpt-5\.3.*<\/ol>/)
   assert.match(get('session-summary').innerHTML, /650 ms/)
   assert.match(get('session-summary').innerHTML, /125 tok\/s/)
   assert.deepEqual(get('session-summary').innerHTML.match(/\d+ samples/g), ['2 samples'])

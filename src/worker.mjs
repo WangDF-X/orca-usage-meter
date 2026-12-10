@@ -329,13 +329,14 @@ export function startWorker(orca, scanner, {
     const recent = query === undefined ? [] : sessionIndex.recent().map((meta) => ({ ...meta, title: titles.get(meta.key) }));
     const parts = summary ? sessionIndex.parts(selected) : [];
     const files = summary ? new Map(localFiles.map((file) => [file.table, file])) : null;
-    const [performance, context] = summary ? await Promise.all([
+    const [performance, context, byModel] = summary ? await Promise.all([
       sessionDetails.performance(summary, parts, files),
-      sessionDetails.context(summary, parts, files),
+      sessionDetails.context(summary, parts, files, catalog),
+      sessionDetails.models(summary, parts, files, catalog),
     ]) : [];
     return {
       ...(query === undefined ? {} : searchSessionChoices(recent, annotations, query, offset)),
-      selected: summary ? { ...summary, title: titles.get(summary.key) || annotations.get(summary.key)?.title || '', performance, context } : null,
+      selected: summary ? { ...summary, ...(byModel ? { byModel } : {}), title: titles.get(summary.key) || annotations.get(summary.key)?.title || '', performance, context } : null,
     };
   }
 

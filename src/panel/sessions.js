@@ -37,7 +37,11 @@ function renderSessionUsage() {
   const activity = summary.activity ? renderSessionActivity(summary.activity) : ''
   const modelsOpen = $('session-models')?.open ?? true
   const focused = document.activeElement?.id
-  const models = (summary.byModel ?? []).map(({ model, total }) => `<li><div class="session-model"><span>${esc(model || t('chart.unknown'))}</span><strong title="${esc(exact(total))}">${esc(compact(total))}</strong></div></li>`).join('')
+  const models = (summary.byModel ?? []).map(({ model, provider, total }) => {
+    const label = esc(model || t('chart.unknown'))
+    const badge = provider ? `<span class="session-model-provider">${esc(provider)}</span>` : ''
+    return `<li><div class="session-model"><span class="session-model-name">${label}${badge}</span><strong title="${esc(exact(total))}">${esc(compact(total))}</strong></div></li>`
+  }).join('')
   el.innerHTML = `<div class="session-kpis">
       <dl class="session-kpi-row">
         ${tokenKpi(t('session.totalTokens'), summary.total)}
@@ -50,7 +54,7 @@ function renderSessionUsage() {
     ${renderContextUsage(summary.context)}
     ${renderSessionPerformance(summary.performance)}
     ${activity}
-    ${models ? `<details class="session-section" id="session-models"${modelsOpen ? ' open' : ''}><summary id="session-model-toggle">${esc(t('session.modelRanking'))}</summary><ol class="session-models">${models}</ol></details>` : ''}`
+    ${models ? `<details class="session-section session-section--models" id="session-models"${modelsOpen ? ' open' : ''}><summary id="session-model-toggle">${esc(t('session.modelRanking'))}</summary><ol class="session-models">${models}</ol></details>` : ''}`
   if (['session-model-toggle', 'session-context-turn-toggle'].includes(focused)) $(focused)?.focus()
 }
 
@@ -88,7 +92,7 @@ function renderContextMix(tokens, composition, estimated) {
 
 function renderContextUsage(context) {
   const heading = `<h3 id="session-context-heading">${esc(t('session.context'))}</h3>`
-  if (!context) return `<section class="session-section" aria-labelledby="session-context-heading"><div class="session-section-header">${heading}<span class="muted">${esc(t('session.noContext'))}</span></div></section>`
+  if (!context) return `<section class="session-section session-section--context" aria-labelledby="session-context-heading"><div class="session-section-header">${heading}<span class="session-section-meta muted">${esc(t('session.noContext'))}</span></div></section>`
   const { latest: { tokens, limit, estimated }, turns, compactions, composition } = context
   const exact = (value) => value.toLocaleString(getLocale())
   const tokenValue = (value, approximate = false) => value === null ? '—' : `<span title="${esc(exact(value))}">${approximate ? '≈' : ''}${esc(compact(value))}</span>`
@@ -98,8 +102,8 @@ function renderContextUsage(context) {
       <th scope="row">${esc(t('session.contextTurn', { n: exact(number) }))}${count ? `<span class="session-context-marker">${esc(t('session.contextCompacted'))}${count > 1 ? ` ×${esc(exact(count))}` : ''}</span>` : ''}</th>
       <td>${tokenValue(first, firstEstimated)}</td><td>${tokenValue(peak, peakEstimated)}</td>
     </tr>`).join('')
-  return `<section class="session-section" aria-labelledby="session-context-heading">
-    <div class="session-section-header">${heading}${compactions ? `<span class="muted">${esc(t('session.contextCompactions', { n: exact(compactions) }))}</span>` : ''}</div>
+  return `<section class="session-section session-section--context" aria-labelledby="session-context-heading">
+    <div class="session-section-header">${heading}${compactions ? `<span class="session-section-meta muted">${esc(t('session.contextCompactions', { n: exact(compactions) }))}</span>` : ''}</div>
     <dl class="session-context-reading">
       <dt>${esc(t('session.contextLatest'))}</dt>
       <dd><strong>${tokenValue(tokens, estimated)}</strong>${limit ? `<span class="muted"> / ${tokenValue(limit)}</span><span class="session-context-percent">${esc(percent)}</span>` : `<span class="muted"> Tokens</span>`}</dd>
@@ -119,8 +123,8 @@ function renderSessionPerformance(performance) {
   const time = (ms) => ms >= 1000 ? t('session.seconds', { n: number(ms / 1000, 2) }) : t('session.millis', { n: number(ms, 0) })
   const item = (label, metric, format, hint = '') => `<div${hint ? ` title="${esc(hint)}"` : ''}><dt>${esc(t(label))}</dt><dd>${metric ? esc(format(metric.value)) : '—'}</dd></div>`
   const label = performance ? t('session.samples', { n: number(sampleCount, 0) }) : t('session.noPerformance')
-  return `<section class="session-section" aria-labelledby="session-performance">
-    <div class="session-section-header">${heading}<span class="muted">${esc(label)}</span></div>
+  return `<section class="session-section session-section--performance" aria-labelledby="session-performance">
+    <div class="session-section-header">${heading}<span class="session-section-meta muted">${esc(label)}</span></div>
     ${performance ? `<dl class="session-detail session-performance-grid">
       ${item('session.ttft', first, time)}
       ${item(kind === 'turn' ? 'session.turnTps' : 'session.generationTps', speed, (value) => t('session.tokPerSecond', { n: number(value, 1) }), kind === 'turn' ? t('session.turnTpsNote') : '')}
@@ -139,7 +143,7 @@ function renderSessionActivity({ unit, width, buckets }) {
   const group = t(unit === 'minute' ? 'session.byMinute' : 'session.byDay', { n: width })
   const label = (bucket) => `${time(bucket.at)} · ${t('hero.tokensTitle', { count: bucket.total.toLocaleString(getLocale()) })}`
   const bars = buckets.map((bucket) => `<i${bucket === latest ? ' class="recent"' : ''} style="--height:${peak.total ? (100 * bucket.total / peak.total).toFixed(1) : 0}%" title="${esc(label(bucket))}"></i>`).join('')
-  return `<section class="session-section" aria-labelledby="session-activity">
+  return `<section class="session-section session-section--activity" aria-labelledby="session-activity">
     <div class="session-section-header"><h3 id="session-activity">${esc(t('session.activity'))}</h3></div>
     <div class="session-activity-bars" aria-hidden="true" title="${esc(group)}" style="--bars:${buckets.length}">${bars}</div>
     <div class="session-activity-row muted" aria-hidden="true"><span>${esc(time(buckets[0].at))}</span>${buckets.length > 1 ? `<span>${esc(time(latest.at))}</span>` : ''}</div>

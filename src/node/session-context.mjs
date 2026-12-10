@@ -2,8 +2,10 @@ import fs from 'node:fs/promises';
 import { createClaudeEvents } from '../core/breakdown/claude-events.mjs';
 import { createCodexEvents } from '../core/breakdown/codex-events.mjs';
 import { apportion, createFold } from '../core/breakdown/fold.mjs';
+import { catalogContextWindow, resolveModelContextWindow } from '../core/model-context.mjs';
 import { parseJson } from '../core/records.mjs';
 import { createContextTimeline } from '../core/session-context.mjs';
+import { modelKey } from './opencode-db.mjs';
 import { readTranscript } from './transcript-files.mjs';
 
 const MARKERS = {
@@ -11,7 +13,7 @@ const MARKERS = {
   claude: ['"user"', '"assistant"', '"attachment"', '"compact_boundary"'],
 };
 
-export async function readTranscriptContext(path, provider, id) {
+export async function readTranscriptContext(path, provider, id, { catalog = null } = {}) {
   const timeline = createContextTimeline();
   const fold = createFold({ harness: provider }, null, { contextOnly: true });
   const isCodex = provider === 'codex';
@@ -73,7 +75,9 @@ export async function readTranscriptContext(path, provider, id) {
               const { input, cacheRead, cacheWrite } = event.usage;
               // Codex's input_tokens is the full prompt, including cached tokens.
               const tokens = isCodex ? row.payload.info.last_token_usage.input_tokens : input + cacheRead + cacheWrite;
-              const limit = isCodex ? row.payload.info.model_context_window ?? windowSize : null;
+              const limit = isCodex
+                ? (catalogContextWindow(event.model, catalog) ?? row.payload.info.model_context_window ?? windowSize)
+                : resolveModelContextWindow(event.model, catalog, { tokens });
               if (!timeline.request(Date.parse(event.ts), tokens, limit)) continue;
               if (isCodex) {
                 // Keep the recorded base prompt outside the rolling history so it counts once per request.
@@ -112,7 +116,7 @@ function isClaudePrompt(row) {
     && !content.some((block) => block?.type === 'tool_result');
 }
 
-export function readOpenCodeContext(db, id) {
+export function readOpenCodeContext(db, id, { catalog = null } = {}) {
   const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all().map(({ name }) => name));
   const v2 = tables.has('session_message') && tables.has('session_v2');
   if (!v2 && !tables.has('message')) return null;
@@ -147,7 +151,9 @@ export function readOpenCodeContext(db, id) {
            json_extract(m.data, '$.error') IS NOT NULL AS failed,
            json_extract(m.data, '$.tokens.input') AS input,
            json_extract(m.data, '$.tokens.cache.read') AS cacheRead,
-           json_extract(m.data, '$.tokens.cache.write') AS cacheWrite
+           json_extract(m.data, '$.tokens.cache.write') AS cacheWrite,
+           json_extract(m.data, '${v2 ? '$.model.id' : '$.modelID'}') AS modelId,
+           json_extract(m.data, '${v2 ? '$.model.providerID' : '$.providerID'}') AS providerId
     FROM ${source} WHERE m.session_id = ?
     AND ${role} IN ('user', 'assistant', 'compaction', 'system', 'synthetic')
     ORDER BY ${order}
@@ -205,7 +211,10 @@ export function readOpenCodeContext(db, id) {
       baselineApplied = false;
     } else if (row.role === 'assistant' && !row.failed && (v2 || !row.summary)) {
       const tokens = (row.input ?? 0) + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
-      if (row.owned && row.input !== null && timeline.request(row.at, tokens)) {
+      const limit = row.modelId
+        ? (resolveModelContextWindow(modelKey(row.providerId, row.modelId), catalog, { tokens }) ?? resolveModelContextWindow(row.modelId, catalog, { tokens }))
+        : null;
+      if (row.owned && row.input !== null && timeline.request(row.at, tokens, limit)) {
         const fullSizes = { ...sizes, injected: sizes.injected + customSystem };
         const hasBaseline = Boolean(baseline && row.seq >= baseline.epoch);
         if (hasBaseline) {
