@@ -246,7 +246,13 @@ export function readAntigravityContext(db) {
 function contextBreakdown(value, tokens) {
   const breakdown = fields(value, 1);
   if (count(breakdown, 2) !== tokens) return null;
-  const groups = { 'system prompt': 'injected', 'tools': 'tools', 'chat messages': 'messages' };
+  const groups = {
+    'system prompt': 'injected',
+    'skills': 'injected',
+    'subagents': 'injected',
+    'tools': 'tooling',
+    'chat messages': 'history',
+  };
   const composition = {};
   let total = 0;
   const categories = breakdown.get(1);

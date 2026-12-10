@@ -40,6 +40,11 @@ export function createCodexEvents(ctx = {}, state = null) {
         out.push(arrival('tools', target, { chars: valueChars(payload.output), images: 0 }, where, id));
         break;
       }
+      case 'additional_tools': {
+        const chars = valueChars(payload.tools);
+        if (chars > 0) out.push(arrival('injected', injectedTarget(), { chars, images: 0 }, where));
+        break;
+      }
       case 'message':
         message(payload, where, out);
         break;
@@ -140,7 +145,7 @@ export function createCodexEvents(ctx = {}, state = null) {
 
 // Codex writes timestamp, type and payload.type first, so lines of kinds that give no events skip parsing.
 const HEAD = /^\{"timestamp":"[^"\\]*","type":"(event_msg|response_item)","payload":\{"type":"([a-z_]+)"/;
-const RESPONSE_KINDS = new Set(['function_call', 'custom_tool_call', 'function_call_output', 'custom_tool_call_output', 'message']);
+const RESPONSE_KINDS = new Set(['function_call', 'custom_tool_call', 'function_call_output', 'custom_tool_call_output', 'additional_tools', 'message']);
 
 function ignoredHead(text) {
   const head = HEAD.exec(text.length > 200 ? text.slice(0, 200) : text);

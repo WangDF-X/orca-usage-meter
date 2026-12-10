@@ -181,9 +181,13 @@ export function punchCard(grid, { cell = 13 } = {}) {
   return svg(w, h, body, label)
 }
 
-// Ring chart with 2px gaps between segments. segments: [{ label, value, color }]
-export function donut(segments, { size = 132, thickness = 16, centerLabel = t('token.tokensLower') } = {}) {
-  const label = t('chart.tokenMix')
+export function donutShare(value, total) {
+  const share = value / total
+  return share > 0 && share < 0.001 ? '<0.1%' : share.toLocaleString(getLocale(), { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 })
+}
+
+// Ring chart with 2px gaps between segments. segments: [{ label, value, color, note? }]
+export function donut(segments, { size = 132, thickness = 16, centerLabel = t('token.tokensLower'), label = t('chart.tokenMix'), estimated = false } = {}) {
   const total = (segments || []).reduce((s, x) => s + (x.value > 0 ? x.value : 0), 0)
   const r = (size - thickness) / 2
   const c = size / 2
@@ -195,12 +199,14 @@ export function donut(segments, { size = 132, thickness = 16, centerLabel = t('t
     let acc = 0
     for (const s of live) {
       const len = (s.value / total) * circ
-      const tip = esc(JSON.stringify({ title: s.label, rows: [[t('token.tokens'), s.value], [t('token.share'), `${((s.value / total) * 100).toFixed(1)}%`]] }))
+      const rows = [[t('token.tokens'), s.value], [t('token.share'), donutShare(s.value, total)]]
+      if (s.note) rows.push(['', s.note])
+      const tip = esc(JSON.stringify({ title: s.label, rows }))
       body += `<circle class="mark" data-tip="${tip}" cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${s.color}" stroke-width="${thickness}" stroke-dasharray="${Math.max(0.5, len - gap)} ${circ}" stroke-dashoffset="${-acc}" transform="rotate(-90 ${c} ${c})"/>`
       acc += len
     }
   }
-  body += `<text x="${c}" y="${c - 2}" text-anchor="middle" class="t-strong">${esc(compact(total))}</text>`
+  body += `<text x="${c}" y="${c - 2}" text-anchor="middle" class="t-strong">${estimated ? '≈' : ''}${esc(compact(total))}</text>`
   body += `<text x="${c}" y="${c + 14}" text-anchor="middle" class="t-muted">${esc(centerLabel)}</text>`
   return svg(size, size, body, label)
 }

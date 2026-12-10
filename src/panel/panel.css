@@ -121,12 +121,20 @@ details.session-section { border-top: 1px solid var(--border); padding-top: 8px;
 .session-context-reading strong { font-size: 19px; }
 .session-context-percent { margin-inline-start: 8px; }
 .session-context-bar { display: flex; height: 6px; margin-top: 6px; overflow: hidden; border-radius: 4px; background: var(--muted); }
+.session-context-bar span { background: var(--s1); border-radius: inherit; }
+.session-context-composition { margin: 12px 0 0; }
+.session-context-composition h4 { margin: 0; font-size: 12px; font-weight: 600; }
+.session-context-composition figcaption { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.session-context-composition .muted { font-size: 12px; }
+.mix.session-context-mix { justify-content: center; gap: 8px 16px; }
+.session-context-ring { flex: 0 1 116px; min-width: 0; }
+.session-context-ring .mark:hover { filter: brightness(1.2); }
+.session-context-mix .legend { flex: 1 1 160px; min-width: 0; max-width: 300px; gap: 4px; }
+.session-context-mix .legend li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; white-space: normal; overflow-wrap: anywhere; }
+.session-context-mix .legend .v { white-space: nowrap; }
+.session-context-coverage { margin-top: 8px; font-variant-numeric: tabular-nums; }
 .session-context-details { margin-top: 7px; }
 .session-context-details summary { color: var(--muted-fg); }
-.session-context-mix { margin: 5px 0 0; padding-inline-start: 10px; }
-.session-context-mix > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 3px 0; }
-.session-context-mix i { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 2px; }
-.session-context-mix dd { margin: 0; font-variant-numeric: tabular-nums; }
 .session-context-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; font-variant-numeric: tabular-nums; }
 .session-context-table :is(th, td) { padding: 5px 3px; border-bottom: 1px solid var(--border); text-align: end; overflow-wrap: anywhere; }
 .session-context-table th:first-child { width: 40%; text-align: start; }

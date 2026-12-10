@@ -149,6 +149,7 @@ async function mountPanel(makeReport = (input) => sampleReport(input.range, inpu
 
 test('picker safely renders titles and the selected session stays independent of global filters', async () => {
   const session = { key: 'session-key', id: 'ses_123', provider: 'opencode', project: 'Console UI', model: 'gpt-5.4', host: 'ssh:devbox', latestAt: Date.now(), title: '<Refactor>', open: true }
+  let composition = { injected: 10_000, instructionFiles: 3_000, toolCatalog: 2_000, messages: 15_000, replies: 2_000, tools: 30_000, compaction: 1_000 }
   const { get, click, calls, settle } = await mountPanel(undefined, undefined, ({ query, selected }) => ({
     choices: query === undefined ? undefined : [session],
     selected: selected ? {
@@ -158,7 +159,7 @@ test('picker safely renders titles and the selected session stays independent of
       byModel: [{ model: 'opencode/gpt-5.4', total: 1000, costUsd: 0.08 }, { model: 'opencode/gpt-5.3', total: 500, costUsd: 0.04 }],
       performance: { kind: 'generation', sampleCount: 2, first: { value: 650, samples: 2 }, speed: { value: 125, samples: 1 }, duration: null },
       context: {
-        latest: { tokens: 68_000, limit: 200_000 }, composition: { tools: 30_000, messages: 38_000 }, compactions: 1,
+        latest: { tokens: 68_000, limit: 200_000 }, composition, compactions: 1,
         turns: [{ number: 1, first: 51_000, peak: 84_000, compactions: 1 }, { number: 2, first: 68_000, peak: 68_000, compactions: 0 }],
       },
     } : null,
@@ -185,7 +186,12 @@ test('picker safely renders titles and the selected session stays independent of
   assert.match(get('session-summary').innerHTML, /125 tok\/s/)
   assert.deepEqual(get('session-summary').innerHTML.match(/\d+ samples/g), ['2 samples'])
   assert.match(get('session-summary').innerHTML, /Latest recorded request[\s\S]*68k[\s\S]*200k[\s\S]*34%/)
-  assert.match(get('session-summary').innerHTML, /Composition \(estimated\)[\s\S]*Conversation history[\s\S]*38k/)
+  assert.match(get('session-summary').innerHTML, /Current context composition[\s\S]*Estimated[\s\S]*<svg[\s\S]*Usage by turn/)
+  assert.match(get('session-summary').innerHTML, /data-tip="[^"]*Tool results[^"]*30000[^"]*44\.1%/)
+  assert.match(get('session-summary').innerHTML, /Instruction files<\/span>[\s\S]*User messages<\/span>[\s\S]*Assistant messages<\/span>[\s\S]*Tool catalog<\/span>/)
+  assert.match(get('session-summary').innerHTML, /data-tip="[^"]*Unattributed[^"]*5000[^"]*7\.4%[^"]*records cannot identify[^"]*"[^>]*stroke="var\(--muted\)"/)
+  assert.doesNotMatch(get('session-summary').innerHTML, /Unattributed<\/span>/)
+  assert.match(get('session-summary').innerHTML, /Attributed 92\.6% · 5k tokens unattributed/)
   assert.match(get('session-summary').innerHTML, /Usage by turn[\s\S]*First request[\s\S]*Turn 2[\s\S]*Turn 1[\s\S]*Compacted[\s\S]*51k[\s\S]*84k/)
   click('dashboard-mode', { dashboardMode: 'global' })
   assert.equal(get('session-panel').hidden, true)
@@ -194,9 +200,13 @@ test('picker safely renders titles and the selected session stays independent of
   await settle()
   assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { selected: session.key } })
   assert.match(get('session-summary').innerHTML, /1\.5k/)
+  composition = null
   click('dashboard-mode', { dashboardMode: 'session' })
+  await settle()
   assert.equal(get('session-panel').hidden, false)
   assert.equal(get('global-panel').hidden, true)
+  assert.match(get('session-summary').innerHTML, /The available records do not break down this request\.[\s\S]*Usage by turn/)
+  assert.doesNotMatch(get('session-summary').innerHTML, /session-context-ring/)
 })
 
 test('custom dates validate before requesting, allow one local day, and presets discard dates', async () => {

@@ -9,7 +9,9 @@ import { readOpenCodeContext, readTranscriptContext } from './session-context.mj
 import { readAntigravityContext } from './antigravity-source.mjs';
 
 const TITLE_LIMIT = 16 << 20;
+const PREVIEW_MAX = 20;
 const TURN_MARKERS = ['"task_complete"', '"turn_complete"'].map((marker) => Buffer.from(marker));
+const CLAUDE_TITLE_MARKERS = ['"custom-title"', '"summary"', '"user"'].map((marker) => Buffer.from(marker));
 
 export function createSessionDetails(platform = process.platform) {
   const paths = pathFor(platform);
@@ -19,6 +21,7 @@ export function createSessionDetails(platform = process.platform) {
 
   async function titles(files, folders) {
     const jobs = new Map();
+    const claudeFiles = [];
     for (const { id, table } of files) {
       if (!table.length || !paths.isAbsolute(id)) continue;
       const provider = table.nameAt('provider', 0);
@@ -30,6 +33,10 @@ export function createSessionDetails(platform = process.platform) {
       } else if (provider === 'claude') {
         const file = paths.join(paths.dirname(id), 'sessions-index.json');
         jobs.set(file, { provider, read: () => fileTitles(file, 'claude') });
+        if (/\.jsonl(?:\.zst)?$/i.test(id)) {
+          const sessionId = table.nameAt('sessionId', 0);
+          if (sessionId) claudeFiles.push({ file: id, sessionId });
+        }
       }
     }
     const codexRoots = folders.filter(({ kind, state, path }) => kind === 'codex' && state !== 'off' && paths.isAbsolute(path));
@@ -51,7 +58,19 @@ export function createSessionDetails(platform = process.platform) {
         if (!labels.has(key)) labels.set(key, title);
       }
     }
-    for (const file of indexes.keys()) if (!jobs.has(file)) indexes.delete(file);
+    const keepKeys = new Set(jobs.keys());
+    const missingClaude = claudeFiles.filter(({ sessionId }) => !labels.has(sessionKey('claude', 'local', sessionId)));
+    if (missingClaude.length) {
+      const fallback = await Promise.all(missingClaude.map(async ({ file, sessionId }) => {
+        keepKeys.add(file);
+        const title = await fileMemo(indexes, file, () => transcriptKey(file), () => readClaudeTranscriptTitle(file, sessionId));
+        return [sessionKey('claude', 'local', sessionId), title];
+      }));
+      for (const [key, title] of fallback) {
+        if (title && !labels.has(key)) labels.set(key, title);
+      }
+    }
+    for (const file of indexes.keys()) if (!keepKeys.has(file)) indexes.delete(file);
     return labels;
   }
 
@@ -61,9 +80,17 @@ export function createSessionDetails(platform = process.platform) {
       for (const table of tables) {
         const columns = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(({ name }) => name));
         if (!columns.has(idColumn) || !columns.has('title')) continue;
-        const title = table === 'threads' && columns.has('name') ? "coalesce(nullif(trim(name), ''), title)" : 'title';
-        for (const row of db.prepare(`SELECT ${idColumn} AS id, ${title} AS title FROM ${table}`).iterate()) {
-          if (!titles.has(row.id)) addTitle(titles, row.id, row.title);
+        const hasPreview = table === 'conversation_summaries' && columns.has('preview');
+        const title = table === 'threads' && columns.has('name')
+          ? "coalesce(nullif(trim(name), ''), title)"
+          : 'title';
+        const sql = hasPreview
+          ? `SELECT ${idColumn} AS id, ${title} AS title, preview FROM ${table}`
+          : `SELECT ${idColumn} AS id, ${title} AS title FROM ${table}`;
+        for (const row of db.prepare(sql).iterate()) {
+          if (titles.has(row.id)) continue;
+          const explicit = cleanTitle(row.title);
+          addTitle(titles, row.id, explicit || (hasPreview ? truncatePreview(row.preview) : ''));
         }
       }
       return titles;
@@ -143,10 +170,64 @@ export function createSessionDetails(platform = process.platform) {
   return { titles, performance, context };
 }
 
+function cleanTitle(title) {
+  if (typeof title !== 'string') return '';
+  return title.trim().replace(/\s+/g, ' ').slice(0, 200);
+}
+
+function truncatePreview(text) {
+  const clean = cleanTitle(text);
+  if (clean.length <= PREVIEW_MAX) return clean;
+  return `${clean.slice(0, PREVIEW_MAX - 1).trimEnd()}…`;
+}
+
 function addTitle(titles, id, title) {
-  if (typeof id !== 'string' || !id || typeof title !== 'string') return;
-  const clean = title.trim().replace(/\s+/g, ' ').slice(0, 200);
+  if (typeof id !== 'string' || !id) return;
+  const clean = cleanTitle(title);
   if (clean) titles.set(id, clean);
+}
+
+async function readClaudeTranscriptTitle(path, sessionId) {
+  let customTitle = '';
+  let summary = '';
+  let firstPrompt = '';
+  const result = await readTranscript({
+    fs,
+    file: { path, compressed: /\.zst$/i.test(path) },
+    markers: CLAUDE_TITLE_MARKERS,
+    open: () => ({
+      push(text) {
+        for (const line of text.split('\n')) {
+          const row = parseJson(line);
+          if (!row) continue;
+          if (row.sessionId && row.sessionId !== sessionId) continue;
+          if (row.type === 'custom-title') {
+            const title = cleanTitle(row.customTitle);
+            if (title) customTitle = title;
+          } else if (row.type === 'summary') {
+            const title = cleanTitle(row.summary);
+            if (title) summary = title;
+          } else if (!firstPrompt && row.type === 'user' && !row.isMeta && !row.isCompactSummary && !row.isVisibleInTranscriptOnly && !row.isSidechain) {
+            const prompt = claudePromptText(row.message?.content);
+            if (prompt) firstPrompt = truncatePreview(prompt);
+          }
+        }
+      },
+    }),
+  });
+  return result.status === 'read' && !result.error ? (customTitle || summary || firstPrompt || null) : null;
+}
+
+function claudePromptText(content) {
+  if (typeof content === 'string') return cleanTitle(content);
+  if (!Array.isArray(content) || content.some((block) => block?.type === 'tool_result')) return '';
+  for (const block of content) {
+    if (block?.type === 'text') {
+      const text = cleanTitle(block.text);
+      if (text) return text;
+    }
+  }
+  return '';
 }
 
 function mergeSamples(into, from) {

@@ -57,6 +57,8 @@ test('Codex context uses per-request input, ignores repeated counts, and marks e
     },
   });
   const events = [
+    row(-2, 'session_meta', { base_instructions: { text: 'a'.repeat(2_000), provenance: { type: 'model', model: 'gpt-5.4' } } }),
+    row(-1, 'turn_context', { model: 'gpt-5.4' }),
     start(0, 'a'), count(1, 20_000, 20_100), count(2, 99_000, 20_100),
     row(3, 'response_item', { type: 'function_call_output', output: 'fixture output' }),
     count(4, 40_000, 60_200), row(5, 'compacted', {}),
@@ -75,9 +77,15 @@ test('Codex context uses per-request input, ignores repeated counts, and marks e
     { number: 2, first: 10_000, peak: 10_000, compactions: 0 },
   ]);
   assert.equal(context.compactions, 1);
+  assert.equal(context.composition.startup, 500, 'the recorded base prompt survives compaction and counts only once');
   assert.equal(Object.values(context.composition).reduce((a, b) => a + b, 0), 10_000);
   await fs.appendFile(transcript, `${JSON.stringify(count(9, 13_000, 95_500))}\n`);
   assert.equal((await details.context(session, parts, files)).latest.tokens, 13_000);
+  const switched = [row(10, 'turn_context', { turn_id: 'c', model: 'gpt-5.5' }), count(11, 15_000, 110_600)];
+  await fs.appendFile(transcript, switched.map((event) => `${JSON.stringify(event)}\n`).join(''));
+  const changed = await details.context(session, parts, files);
+  assert.equal(changed.latest.tokens, 15_000);
+  assert.equal(changed.composition.startup, undefined, 'the old model prompt is not attributed to the new model');
 });
 
 test('Claude context includes fresh cache content and treats tool results and summaries as part of the same turn', async (t) => {
@@ -114,15 +122,41 @@ test('OpenCode reads titles and distinguishes first output, stream end and compl
   const db = new sqlite.DatabaseSync(file);
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   try {
-    db.exec('CREATE TABLE session_v2 (id TEXT, title TEXT, time_created INTEGER, fork_session_id TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT, seq INTEGER);');
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT, title TEXT, time_created INTEGER, fork_session_id TEXT);
+      CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT, seq INTEGER);
+      CREATE TABLE session_part (message_id TEXT, session_id TEXT, type TEXT, data TEXT);
+      CREATE TABLE instruction_state (session_id TEXT, epoch_start INTEGER, initial_values TEXT, current_values TEXT);
+      CREATE TABLE instruction_blob (hash TEXT, value TEXT);
+    `);
     db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('ses_1', 'Build sidebar', started, 'parent');
     const add = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
-    const data = (time, input) => JSON.stringify({ time, tokens: { input, output: 80, reasoning: 20, cache: { read: 60, write: 10 } } });
-    add.run('copied', 'ses_1', 'assistant', started - 100, data({ firstToken: started + 50, streamed: started + 100, completed: started + 200 }, 10_000), 0);
-    add.run('prompt', 'ses_1', 'user', started, '{}', 1);
-    add.run('current', 'ses_1', 'assistant', started, data({ firstToken: started + 500, streamed: started + 2_500, completed: started + 3_000 }, 80), 2);
-    add.run('compact', 'ses_1', 'compaction', started + 3_500, '{"status":"completed"}', 3);
-    add.run('older-untimed', 'ses_1', 'assistant', started + 4_000, data({ streamed: started + 4_900, completed: started + 5_000 }, 40), 4);
+    const part = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?)');
+    const blob = db.prepare('INSERT INTO instruction_blob VALUES (?, ?)');
+    blob.run('original-files', JSON.stringify([{ path: 'AGENTS.md', content: 'i'.repeat(40) }]));
+    blob.run('cwd-files', JSON.stringify({ path: 'CLAUDE.md', content: 'p'.repeat(20) }));
+    blob.run('tools', JSON.stringify({ namespaces: [{ entries: [{ line: 't'.repeat(80) }] }] }));
+    blob.run('agent', JSON.stringify({ active: 'a'.repeat(20), inactive: 'i'.repeat(400), changed: 'c'.repeat(400) }));
+    blob.run('environment', JSON.stringify('e'.repeat(40)));
+    blob.run('future-files', JSON.stringify([{ path: 'AGENTS.md', content: 'f'.repeat(400) }]));
+    db.prepare('INSERT INTO instruction_state VALUES (?, ?, ?, ?)').run('ses_1', 2,
+      JSON.stringify({
+        'core/instructions': 'original-files', 'core/cwd-instructions': 'cwd-files', 'core/codemode': 'tools',
+        'core/agent': 'agent', 'core/environment': 'environment',
+      }),
+      JSON.stringify({ 'core/instructions': 'future-files' }));
+    const data = (time, input, content) => JSON.stringify({ time, content, tokens: { input, output: 80, reasoning: 20, cache: { read: 60, write: 10 } } });
+    const tool = (length) => JSON.stringify({ state: { status: 'completed', content: [{ type: 'text', text: 't'.repeat(length) }] } });
+    add.run('copied', 'ses_1', 'assistant', started - 100, data({ firstToken: started + 50, streamed: started + 100, completed: started + 200 }, 10_000, [{ type: 'text', text: 'c'.repeat(8) }]), 0);
+    add.run('superseded', 'ses_1', 'system', started, JSON.stringify({ text: 's'.repeat(40), metadata: { notice: 'instructions' } }), 1);
+    add.run('update', 'ses_1', 'system', started, JSON.stringify({ text: 's'.repeat(12), metadata: { notice: 'instructions' } }), 3);
+    add.run('system', 'ses_1', 'system', started, JSON.stringify({ text: 's'.repeat(40) }), 4);
+    add.run('prompt', 'ses_1', 'user', started, JSON.stringify({ text: 'u'.repeat(24) }), 5);
+    add.run('current', 'ses_1', 'assistant', started, data({ firstToken: started + 500, streamed: started + 2_500, completed: started + 3_000 }, 80, [{ type: 'text', text: 'r'.repeat(16) }]), 6);
+    part.run('current', 'ses_1', 'tool', tool(80));
+    add.run('older-untimed', 'ses_1', 'assistant', started + 4_000, data({ streamed: started + 4_900, completed: started + 5_000 }, 40), 7);
+    part.run('older-untimed', 'ses_1', 'tool', tool(800));
+    add.run('compact', 'ses_1', 'compaction', started + 6_000, '{"status":"completed","summary":"not sent yet"}', 8);
   } finally {
     db.close();
   }
@@ -144,6 +178,16 @@ test('OpenCode reads titles and distinguishes first output, stream end and compl
   const context = await details.context(session, parts, files);
   assert.equal(context.latest.tokens, 110);
   assert.deepEqual(context.turns, [{ number: 1, first: 150, peak: 150, compactions: 1 }]);
+  assert.deepEqual(context.composition, { messages: 6, replies: 6, injected: 28, tools: 20, instructionFiles: 15, toolCatalog: 20, unattributed: 15 });
+
+  const next = new sqlite.DatabaseSync(file);
+  try {
+    next.exec("UPDATE instruction_state SET epoch_start = 8, initial_values = current_values WHERE session_id = 'ses_1'");
+    assert.deepEqual(readOpenCodeContext(next, 'ses_1').composition, { messages: 6, replies: 6, injected: 23, tools: 20, unattributed: 55 },
+      'an epoch opened after the measured request cannot explain its input');
+  } finally {
+    next.close();
+  }
 });
 
 test('legacy OpenCode keeps a compaction and its automatic follow-up in the human turn', { skip: !sqlite }, (t) => {
@@ -161,9 +205,137 @@ test('legacy OpenCode keeps a compaction and its automatic follow-up in the huma
     ['after', { role: 'assistant', tokens: { input: 123 } }],
   ];
   rows.forEach(([id, data], i) => add.run(id, 's1', started + i, JSON.stringify(data)));
+  part.run('prompt', 's1', JSON.stringify({ type: 'text', text: 'u'.repeat(120) }));
+  part.run('call', 's1', JSON.stringify({ type: 'tool', state: { status: 'completed', output: 't'.repeat(280) } }));
   part.run('trigger', 's1', '{"type":"compaction"}');
-  part.run('follow-up', 's1', '{"type":"text","metadata":{"compaction_continue":true}}');
+  part.run('summary', 's1', JSON.stringify({ type: 'text', text: 's'.repeat(48) }));
+  part.run('follow-up', 's1', JSON.stringify({ type: 'text', text: 'n'.repeat(16), synthetic: true, metadata: { compaction_continue: true } }));
   const context = readOpenCodeContext(db, 's1');
   assert.equal(context.latest.tokens, 123);
   assert.deepEqual(context.turns, [{ number: 1, first: 345, peak: 345, compactions: 1 }]);
+  assert.deepEqual(context.composition, { compaction: 12, injected: 4, unattributed: 107 });
+});
+
+test('Codex context defers tool outputs logged before their call request token_count and counts additional_tools', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-codex-defer-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const transcript = path.join(dir, 'codex-defer.jsonl');
+  const row = (i, type, payload) => ({ timestamp: new Date(started + i * 1000).toISOString(), type, payload });
+  const count = (i, input_tokens, total_tokens) => row(i, 'event_msg', {
+    type: 'token_count', info: {
+      last_token_usage: { input_tokens, cached_input_tokens: 0, output_tokens: 100 },
+      total_token_usage: { total_tokens },
+    },
+  });
+  const events = [
+    row(0, 'session_meta', { base_instructions: { text: 'a'.repeat(400), provenance: { type: 'custom' } } }),
+    row(1, 'event_msg', { type: 'task_started', turn_id: 't1' }),
+    row(2, 'response_item', { type: 'additional_tools', tools: [{ name: 't', description: 'd'.repeat(1_200) }] }),
+    row(3, 'response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'u'.repeat(400) }] }),
+    row(4, 'response_item', { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: 'ls' }),
+    row(5, 'response_item', { type: 'custom_tool_call_output', call_id: 'c1', output: 'x'.repeat(2_000) }),
+    count(6, 500, 600),
+    row(7, 'response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'done' }] }),
+    count(8, 1_500, 2_200),
+  ];
+  await fs.writeFile(transcript, events.map((event) => `${JSON.stringify(event)}\n`).join(''));
+  const table = asTable([]);
+  const context = await createSessionDetails().context({ id: 's1', host: 'local', provider: 'codex' }, [{ table }], new Map([[table, { id: transcript }]]));
+  assert.equal(context.latest.tokens, 1_500);
+  assert.equal(context.composition.tools, 900, 'deferred tool output attributes to the follow-up request instead of unattributed');
+  assert.equal(context.composition.unattributed ?? 0, 0);
+  assert.ok(context.composition.injected > 0, 'additional_tools contributes to injected context');
+  assert.equal(Object.values(context.composition).reduce((a, b) => a + b, 0), 1_500);
+});
+
+test('OpenCode context attributes multi-step growth, tool inputs, user files, and extra instruction blobs', { skip: !sqlite }, (t) => {
+  const db = new sqlite.DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE session_v2 (id TEXT, title TEXT, time_created INTEGER, fork_session_id TEXT);
+    CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT, seq INTEGER);
+    CREATE TABLE session_part (message_id TEXT, session_id TEXT, type TEXT, data TEXT);
+    CREATE TABLE instruction_state (session_id TEXT, epoch_start INTEGER, initial_values TEXT, current_values TEXT);
+    CREATE TABLE instruction_blob (hash TEXT, value TEXT);
+  `);
+  db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('ses_2', 'Multi-step', started, null);
+  const blob = db.prepare('INSERT INTO instruction_blob VALUES (?, ?)');
+  blob.run('skills', JSON.stringify([{ text: 'k'.repeat(400) }]));
+  blob.run('plugin', JSON.stringify('p'.repeat(400)));
+  db.prepare('INSERT INTO instruction_state VALUES (?, ?, ?, ?)').run('ses_2', 1,
+    JSON.stringify({ 'core/skill-guidance': 'skills', 'api/plugin': 'plugin' }), '{}');
+  const add = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)');
+  const part = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?)');
+  const assistant = (input) => JSON.stringify({ tokens: { input, output: 50, cache: { read: 0, write: 0 } } });
+  add.run('u1', 'ses_2', 'user', started, JSON.stringify({ text: 'hi', files: [{ mime: 'image/png', data: 'abc' }] }), 1);
+  add.run('a1', 'ses_2', 'assistant', started + 1, assistant(2_000), 2);
+  part.run('a1', 'ses_2', 'tool', JSON.stringify({ state: { status: 'completed', input: { patch: 'x'.repeat(2_000) }, output: 'ok' } }));
+  add.run('a2', 'ses_2', 'assistant', started + 2, assistant(5_000), 3);
+  part.run('a2', 'ses_2', 'tool', JSON.stringify({ state: { status: 'error', input: { cmd: 'run' }, error: 'e'.repeat(1_000) } }));
+  add.run('a3', 'ses_2', 'assistant', started + 3, assistant(6_000), 4);
+  const context = readOpenCodeContext(db, 'ses_2');
+  assert.equal(context.latest.tokens, 6_000);
+  assert.equal(context.composition.messages, 1_501, 'user image attachment is counted');
+  assert.equal(context.composition.injected, 200, 'skill-guidance and custom string instruction blobs are counted');
+  assert.equal(context.composition.tools, 4_000, 'incremental tool gains attribute fully without bytes/4 drift');
+  assert.equal(context.composition.unattributed, 299, 'only the first-turn hidden baseline remains unattributed');
+  assert.equal(Object.values(context.composition).reduce((a, b) => a + b, 0), 6_000);
+});
+
+test('Antigravity titles fall back to preview when title is empty', { skip: !sqlite }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-agy-titles-'));
+  const convDir = path.join(dir, 'conversations');
+  await fs.mkdir(convDir, { recursive: true });
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const sumDb = new sqlite.DatabaseSync(path.join(dir, 'conversation_summaries.db'));
+  try {
+    sumDb.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT)');
+    sumDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?)').run('conv-1', 'Explicit title', 'Ignored preview');
+    sumDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?)').run('conv-2', '', 'Short preview');
+    sumDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?)').run('conv-3', '', 'a'.repeat(80));
+  } finally {
+    sumDb.close();
+  }
+  const t1 = asTable([{ provider: 'antigravity', sessionId: 'conv-1', ts: started, output: 1 }]);
+  const t2 = asTable([{ provider: 'antigravity', sessionId: 'conv-2', ts: started, output: 1 }]);
+  const t3 = asTable([{ provider: 'antigravity', sessionId: 'conv-3', ts: started, output: 1 }]);
+  const titles = await createSessionDetails().titles([
+    { id: path.join(convDir, 'conv-1.db'), table: t1 },
+    { id: path.join(convDir, 'conv-2.db'), table: t2 },
+    { id: path.join(convDir, 'conv-3.db'), table: t3 },
+  ], []);
+  assert.equal(titles.get(sessionKey('antigravity', 'local', 'conv-1')), 'Explicit title');
+  assert.equal(titles.get(sessionKey('antigravity', 'local', 'conv-2')), 'Short preview');
+  assert.equal(titles.get(sessionKey('antigravity', 'local', 'conv-3')), `${'a'.repeat(19)}…`);
+});
+
+test('Claude titles fall back to transcript custom-title, summary, or first prompt when sessions-index is missing', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-claude-titles-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const f1 = path.join(dir, 's1.jsonl');
+  const f2 = path.join(dir, 's2.jsonl');
+  const f3 = path.join(dir, 's3.jsonl');
+  await fs.writeFile(f1, [
+    { type: 'user', sessionId: 's1', message: { content: 'Initial prompt' } },
+    { type: 'summary', sessionId: 's1', summary: 'Auto summary' },
+    { type: 'custom-title', sessionId: 's1', customTitle: 'Renamed session' },
+  ].map((row) => JSON.stringify(row)).join('\n') + '\n');
+  await fs.writeFile(f2, [
+    { type: 'user', sessionId: 's2', isMeta: true, message: { content: 'Injected meta' } },
+    { type: 'user', sessionId: 's2', message: { content: [{ type: 'text', text: 'First real user prompt' }] } },
+    { type: 'summary', sessionId: 's2', summary: 'Summary wins over prompt' },
+  ].map((row) => JSON.stringify(row)).join('\n') + '\n');
+  await fs.writeFile(f3, [
+    { type: 'user', sessionId: 's3', isMeta: true, message: { content: 'Meta text' } },
+    { type: 'user', sessionId: 's3', message: { content: [{ type: 'text', text: 'Fallback prompt title' }] } },
+  ].map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const files = [
+    { id: f1, table: asTable([{ provider: 'claude', sessionId: 's1', ts: started, output: 1 }]) },
+    { id: f2, table: asTable([{ provider: 'claude', sessionId: 's2', ts: started, output: 1 }]) },
+    { id: f3, table: asTable([{ provider: 'claude', sessionId: 's3', ts: started, output: 1 }]) },
+  ];
+  const titles = await createSessionDetails().titles(files, []);
+  assert.equal(titles.get(sessionKey('claude', 'local', 's1')), 'Renamed session');
+  assert.equal(titles.get(sessionKey('claude', 'local', 's2')), 'Summary wins over prompt');
+  assert.equal(titles.get(sessionKey('claude', 'local', 's3')), 'Fallback prompt tit…');
 });

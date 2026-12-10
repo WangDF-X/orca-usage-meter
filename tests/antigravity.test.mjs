@@ -52,7 +52,14 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
   });
 
   const category = (name, tokens) => wire([1, name], [4, tokens]);
-  const mix = wire([1, category('System Prompt', 70)], [1, category('Chat Messages', 120)], [2, 190]);
+  const mix = wire(
+    [1, category('System Prompt', 50)],
+    [1, category('Skills', 12)],
+    [1, category('Subagents', 8)],
+    [1, category('Chat Messages', 100)],
+    [1, category('Tools', 20)],
+    [2, 190],
+  );
   insert.run(3, generation(usage('two'), { id: 'gemini-4-neon', window: wire([1, 190], [3, mix], [4, 512_000]) }));
   const step = db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?)');
   step.run(0, 14, 3, null, null);
@@ -80,7 +87,7 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
   assert.equal(samples.speed.value, 40 / 6);
   const context = await details.context(summary, index.parts(summary.key), new Map(refreshed.sources.map((file) => [file.table, file])));
   assert.deepEqual(context.latest, { at: next, tokens: 190, limit: 512_000, estimated: true });
-  assert.deepEqual(context.composition, { injected: 70, messages: 120 });
+  assert.deepEqual(context.composition, { injected: 70, history: 100, tooling: 20 });
   assert.equal(context.compactions, 1);
   assert.deepEqual(context.turns, [
     { number: 1, first: 157, peak: 157, compactions: 1 },

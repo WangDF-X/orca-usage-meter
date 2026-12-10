@@ -128,12 +128,20 @@ details.session-section { border-top: 1px solid var(--border); padding-top: 8px;
 .session-context-reading strong { font-size: 19px; }
 .session-context-percent { margin-inline-start: 8px; }
 .session-context-bar { display: flex; height: 6px; margin-top: 6px; overflow: hidden; border-radius: 4px; background: var(--muted); }
+.session-context-bar span { background: var(--s1); border-radius: inherit; }
+.session-context-composition { margin: 12px 0 0; }
+.session-context-composition h4 { margin: 0; font-size: 12px; font-weight: 600; }
+.session-context-composition figcaption { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.session-context-composition .muted { font-size: 12px; }
+.mix.session-context-mix { justify-content: center; gap: 8px 16px; }
+.session-context-ring { flex: 0 1 116px; min-width: 0; }
+.session-context-ring .mark:hover { filter: brightness(1.2); }
+.session-context-mix .legend { flex: 1 1 160px; min-width: 0; max-width: 300px; gap: 4px; }
+.session-context-mix .legend li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; white-space: normal; overflow-wrap: anywhere; }
+.session-context-mix .legend .v { white-space: nowrap; }
+.session-context-coverage { margin-top: 8px; font-variant-numeric: tabular-nums; }
 .session-context-details { margin-top: 7px; }
 .session-context-details summary { color: var(--muted-fg); }
-.session-context-mix { margin: 5px 0 0; padding-inline-start: 10px; }
-.session-context-mix > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 3px 0; }
-.session-context-mix i { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 2px; }
-.session-context-mix dd { margin: 0; font-variant-numeric: tabular-nums; }
 .session-context-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; font-variant-numeric: tabular-nums; }
 .session-context-table :is(th, td) { padding: 5px 3px; border-bottom: 1px solid var(--border); text-align: end; overflow-wrap: anywhere; }
 .session-context-table th:first-child { width: 40%; text-align: start; }
@@ -891,12 +899,21 @@ const MESSAGES = {
     'session.context': 'Context',
     'session.noContext': 'No request data',
     'session.contextLatest': 'Latest recorded request',
-    'session.contextMix': 'Composition (estimated)',
-    'session.contextInstructions': 'System and project instructions',
+    'session.contextMix': 'Current context composition',
+    'session.contextEstimated': 'Estimated from records',
+    'session.noContextMix': 'The available records do not break down this request.',
+    'session.contextInstructions': 'System and injected context',
+    'session.contextInstructionFiles': 'Instruction files',
+    'session.contextMessages': 'User messages',
+    'session.contextReplies': 'Assistant messages',
     'session.contextHistory': 'Conversation history',
+    'session.contextToolResults': 'Tool results',
     'session.contextTools': 'Tools',
+    'session.contextToolCatalog': 'Tool catalog',
     'session.contextSummary': 'Compaction summary',
-    'session.contextOther': 'Other / unknown',
+    'session.contextOther': 'Unattributed',
+    'session.contextCoverage': 'Attributed {share} · {count} tokens unattributed',
+    'session.contextCoverageNote': 'The difference between recorded input and the estimated categories. The records cannot identify its sources.',
     'session.contextTurns': 'Usage by turn',
     'session.contextTurn': 'Turn {n}',
     'session.contextTurnLabel': 'Turn',
@@ -1351,12 +1368,21 @@ const MESSAGES = {
     'session.context': '上下文',
     'session.noContext': '暂无请求数据',
     'session.contextLatest': '最近一次已记录的请求',
-    'session.contextMix': '占用分布（估算）',
-    'session.contextInstructions': '系统与项目指令',
+    'session.contextMix': '当前上下文构成',
+    'session.contextEstimated': '按记录估算',
+    'session.noContextMix': '现有记录无法拆分这次请求的上下文。',
+    'session.contextInstructions': '系统提示与注入内容',
+    'session.contextInstructionFiles': '指令文件',
+    'session.contextMessages': '用户消息',
+    'session.contextReplies': '助手消息',
     'session.contextHistory': '对话历史',
+    'session.contextToolResults': '工具返回',
     'session.contextTools': '工具',
+    'session.contextToolCatalog': '工具目录',
     'session.contextSummary': '压缩摘要',
-    'session.contextOther': '其他 / 未知',
+    'session.contextOther': '无法归因',
+    'session.contextCoverage': '已归因 {share} · {count} Tokens 无法归因',
+    'session.contextCoverageNote': '这是已记录的输入总量与各类估算值之间的差额，现有记录无法确定来源。',
     'session.contextTurns': '每轮占用',
     'session.contextTurn': '第 {n} 轮',
     'session.contextTurnLabel': '轮次',
@@ -1986,9 +2012,13 @@ function punchCard(grid, { cell = 13 } = {}) {
   return svg(w, h, body, label)
 }
 
-// Ring chart with 2px gaps between segments. segments: [{ label, value, color }]
-function donut(segments, { size = 132, thickness = 16, centerLabel = t('token.tokensLower') } = {}) {
-  const label = t('chart.tokenMix')
+function donutShare(value, total) {
+  const share = value / total
+  return share > 0 && share < 0.001 ? '<0.1%' : share.toLocaleString(getLocale(), { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 })
+}
+
+// Ring chart with 2px gaps between segments. segments: [{ label, value, color, note? }]
+function donut(segments, { size = 132, thickness = 16, centerLabel = t('token.tokensLower'), label = t('chart.tokenMix'), estimated = false } = {}) {
   const total = (segments || []).reduce((s, x) => s + (x.value > 0 ? x.value : 0), 0)
   const r = (size - thickness) / 2
   const c = size / 2
@@ -2000,12 +2030,14 @@ function donut(segments, { size = 132, thickness = 16, centerLabel = t('token.to
     let acc = 0
     for (const s of live) {
       const len = (s.value / total) * circ
-      const tip = esc(JSON.stringify({ title: s.label, rows: [[t('token.tokens'), s.value], [t('token.share'), `${((s.value / total) * 100).toFixed(1)}%`]] }))
+      const rows = [[t('token.tokens'), s.value], [t('token.share'), donutShare(s.value, total)]]
+      if (s.note) rows.push(['', s.note])
+      const tip = esc(JSON.stringify({ title: s.label, rows }))
       body += `<circle class="mark" data-tip="${tip}" cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${s.color}" stroke-width="${thickness}" stroke-dasharray="${Math.max(0.5, len - gap)} ${circ}" stroke-dashoffset="${-acc}" transform="rotate(-90 ${c} ${c})"/>`
       acc += len
     }
   }
-  body += `<text x="${c}" y="${c - 2}" text-anchor="middle" class="t-strong">${esc(compact(total))}</text>`
+  body += `<text x="${c}" y="${c - 2}" text-anchor="middle" class="t-strong">${estimated ? '≈' : ''}${esc(compact(total))}</text>`
   body += `<text x="${c}" y="${c + 14}" text-anchor="middle" class="t-muted">${esc(centerLabel)}</text>`
   return svg(size, size, body, label)
 }
@@ -2617,26 +2649,48 @@ function renderSessionUsage() {
     ${renderSessionPerformance(summary.performance)}
     ${activity}
     ${models ? `<details class="session-section" id="session-models"${modelsOpen ? ' open' : ''}><summary id="session-model-toggle">${esc(t('session.modelRanking'))}</summary><ol class="session-models">${models}</ol></details>` : ''}`
-  if (['session-model-toggle', 'session-context-turn-toggle', 'session-context-mix-toggle'].includes(focused)) $(focused)?.focus()
+  if (['session-model-toggle', 'session-context-turn-toggle'].includes(focused)) $(focused)?.focus()
+}
+
+function renderContextMix(tokens, composition, estimated) {
+  const title = t('session.contextMix')
+  const segments = [
+    { label: t('session.contextInstructions'), value: (composition?.startup ?? 0) + (composition?.injected ?? 0), color: 'var(--s4)' },
+    { label: t('session.contextInstructionFiles'), value: composition?.instructionFiles, color: 'var(--s2)' },
+    { label: t('session.contextMessages'), value: composition?.messages, color: 'var(--s3)' },
+    { label: t('session.contextReplies'), value: composition?.replies, color: 'var(--s5)' },
+    { label: t('session.contextHistory'), value: composition?.history, color: 'var(--s3)' },
+    { label: t('session.contextToolResults'), value: composition?.tools, color: 'var(--s1)' },
+    { label: t('session.contextTools'), value: composition?.tooling, color: 'var(--s1)' },
+    { label: t('session.contextToolCatalog'), value: composition?.toolCatalog, color: 'var(--s7)' },
+    { label: t('session.contextSummary'), value: composition?.compaction, color: 'var(--s6)' },
+  ].filter(({ value }) => Number.isSafeInteger(value) && value > 0)
+  const attributed = segments.reduce((sum, { value }) => sum + value, 0)
+  const unknown = tokens - attributed
+  if (!segments.length || unknown < 0) {
+    return `<div class="session-context-composition"><h4>${esc(title)}</h4><p class="muted">${esc(t('session.noContextMix'))}</p></div>`
+  }
+  const legend = segments.map(({ color, label, value }) => `<li><span class="sw" style="background:${color}" aria-hidden="true"></span><span>${esc(label)}</span><span class="v" title="${esc(value.toLocaleString(getLocale()))}">${esc(compact(value))} · ${esc(donutShare(value, tokens))}</span></li>`).join('')
+  const note = t('session.contextCoverageNote')
+  const coverage = unknown > 0 ? t('session.contextCoverage', { share: donutShare(attributed, tokens), count: compact(unknown) }) : ''
+  if (coverage) segments.push({ label: t('session.contextOther'), value: unknown, color: 'var(--muted)', note })
+  return `<figure class="session-context-composition">
+    <figcaption><h4>${esc(title)}</h4><span class="muted">${esc(t('session.contextEstimated'))}</span></figcaption>
+    <div class="mix session-context-mix">
+      <div class="session-context-ring">${donut(segments, { size: 116, thickness: 14, label: title, estimated })}</div>
+      <ul class="legend legend-col">${legend}</ul>
+    </div>
+    ${coverage ? `<p class="session-context-coverage muted" title="${esc(note)}">${esc(coverage)}</p>` : ''}
+  </figure>`
 }
 
 function renderContextUsage(context) {
   const heading = `<h3 id="session-context-heading">${esc(t('session.context'))}</h3>`
   if (!context) return `<section class="session-section" aria-labelledby="session-context-heading"><div class="session-section-header">${heading}<span class="muted">${esc(t('session.noContext'))}</span></div></section>`
   const { latest: { tokens, limit, estimated }, turns, compactions, composition } = context
-  const groups = [
-    ['session.contextInstructions', (composition?.startup ?? 0) + (composition?.injected ?? 0)],
-    ['session.contextHistory', (composition?.messages ?? 0) + (composition?.replies ?? 0)],
-    ['session.contextTools', composition?.tools ?? 0],
-    ['session.contextSummary', composition?.compaction ?? 0],
-    ['session.contextOther', composition?.unattributed ?? 0],
-  ].map(([label, count], i) => ({ label: t(label), count, color: `var(--s${i === 4 ? 7 : i + 1})` })).filter(({ count }) => count > 0)
-  const scale = Math.max(tokens, limit ?? 0)
-  const segments = groups.length ? groups : [{ count: tokens, color: 'var(--s1)' }]
   const exact = (value) => value.toLocaleString(getLocale())
   const tokenValue = (value, approximate = false) => value === null ? '—' : `<span title="${esc(exact(value))}">${approximate ? '≈' : ''}${esc(compact(value))}</span>`
   const percent = limit ? (tokens / limit).toLocaleString(getLocale(), { style: 'percent', maximumFractionDigits: 1 }) : ''
-  const mixOpen = $('session-context-mix')?.open
   const turnsOpen = $('session-context-turns')?.open
   const rows = [...turns].reverse().map(({ number, first, peak, firstEstimated, peakEstimated, compactions: count }) => `<tr>
       <th scope="row">${esc(t('session.contextTurn', { n: exact(number) }))}${count ? `<span class="session-context-marker">${esc(t('session.contextCompacted'))}${count > 1 ? ` ×${esc(exact(count))}` : ''}</span>` : ''}</th>
@@ -2648,10 +2702,8 @@ function renderContextUsage(context) {
       <dt>${esc(t('session.contextLatest'))}</dt>
       <dd><strong>${tokenValue(tokens, estimated)}</strong>${limit ? `<span class="muted"> / ${tokenValue(limit)}</span><span class="session-context-percent">${esc(percent)}</span>` : `<span class="muted"> Tokens</span>`}</dd>
     </dl>
-    ${limit || groups.length ? `<div class="session-context-bar" aria-hidden="true">${segments.map(({ count, color }) => `<span style="width:${100 * count / scale}%;background:${color}"></span>`).join('')}</div>` : ''}
-    ${groups.length ? `<details class="session-context-details" id="session-context-mix"${mixOpen ? ' open' : ''}><summary id="session-context-mix-toggle">${esc(t('session.contextMix'))}</summary>
-      <dl class="session-context-mix">${groups.map(({ label, count, color }) => `<div><dt><i style="background:${color}" aria-hidden="true"></i>${esc(label)}</dt><dd>${tokenValue(count)}</dd></div>`).join('')}</dl>
-    </details>` : ''}
+    ${limit ? `<div class="session-context-bar" aria-hidden="true"><span style="width:${Math.min(100, 100 * tokens / limit)}%"></span></div>` : ''}
+    ${renderContextMix(tokens, composition, estimated)}
     ${rows ? `<details class="session-context-details" id="session-context-turns"${turnsOpen ? ' open' : ''}><summary id="session-context-turn-toggle">${esc(t('session.contextTurns'))}</summary>
       <table class="session-context-table"><thead><tr><th scope="col">${esc(t('session.contextTurnLabel'))}</th><th scope="col">${esc(t('session.contextFirst'))}</th><th scope="col">${esc(t('session.peakBucket'))}</th></tr></thead><tbody>${rows}</tbody></table>
     </details>` : ''}
@@ -3233,7 +3285,7 @@ function render() {
 
   const segs = keys.map((k) => ({ label: tokenLabel(k), value: tot[k] || 0, color: TOKEN_COLORS[k] }))
   $('donut').innerHTML = donut(segs)
-  $('mix-legend').innerHTML = segs.map((s) => legendItem(s.color, s.label, `${compact(s.value)} · ${shownTotal ? ((s.value / shownTotal) * 100).toFixed(1) : '0.0'}%`)).join('')
+  $('mix-legend').innerHTML = segs.map((s) => legendItem(s.color, s.label, `${compact(s.value)} · ${shownTotal ? donutShare(s.value, shownTotal) : '0.0%'}`)).join('')
 
   $('projects').innerHTML = hBars(r.byProject.map((p) => ({ label: p.project, value: p.total })), { width: widthOf('projects') })
 }

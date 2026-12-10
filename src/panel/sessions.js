@@ -1,4 +1,4 @@
-import { compact, esc, tokenLabel, PROVIDER_LABELS } from './charts.mjs'
+import { compact, donut, donutShare, esc, tokenLabel, PROVIDER_LABELS } from './charts.mjs'
 import { getLocale, t } from './i18n.js'
 
 const SESSION_STORAGE_KEY = 'usage-insights.selected-session'
@@ -51,26 +51,48 @@ function renderSessionUsage() {
     ${renderSessionPerformance(summary.performance)}
     ${activity}
     ${models ? `<details class="session-section" id="session-models"${modelsOpen ? ' open' : ''}><summary id="session-model-toggle">${esc(t('session.modelRanking'))}</summary><ol class="session-models">${models}</ol></details>` : ''}`
-  if (['session-model-toggle', 'session-context-turn-toggle', 'session-context-mix-toggle'].includes(focused)) $(focused)?.focus()
+  if (['session-model-toggle', 'session-context-turn-toggle'].includes(focused)) $(focused)?.focus()
+}
+
+function renderContextMix(tokens, composition, estimated) {
+  const title = t('session.contextMix')
+  const segments = [
+    { label: t('session.contextInstructions'), value: (composition?.startup ?? 0) + (composition?.injected ?? 0), color: 'var(--s4)' },
+    { label: t('session.contextInstructionFiles'), value: composition?.instructionFiles, color: 'var(--s2)' },
+    { label: t('session.contextMessages'), value: composition?.messages, color: 'var(--s3)' },
+    { label: t('session.contextReplies'), value: composition?.replies, color: 'var(--s5)' },
+    { label: t('session.contextHistory'), value: composition?.history, color: 'var(--s3)' },
+    { label: t('session.contextToolResults'), value: composition?.tools, color: 'var(--s1)' },
+    { label: t('session.contextTools'), value: composition?.tooling, color: 'var(--s1)' },
+    { label: t('session.contextToolCatalog'), value: composition?.toolCatalog, color: 'var(--s7)' },
+    { label: t('session.contextSummary'), value: composition?.compaction, color: 'var(--s6)' },
+  ].filter(({ value }) => Number.isSafeInteger(value) && value > 0)
+  const attributed = segments.reduce((sum, { value }) => sum + value, 0)
+  const unknown = tokens - attributed
+  if (!segments.length || unknown < 0) {
+    return `<div class="session-context-composition"><h4>${esc(title)}</h4><p class="muted">${esc(t('session.noContextMix'))}</p></div>`
+  }
+  const legend = segments.map(({ color, label, value }) => `<li><span class="sw" style="background:${color}" aria-hidden="true"></span><span>${esc(label)}</span><span class="v" title="${esc(value.toLocaleString(getLocale()))}">${esc(compact(value))} · ${esc(donutShare(value, tokens))}</span></li>`).join('')
+  const note = t('session.contextCoverageNote')
+  const coverage = unknown > 0 ? t('session.contextCoverage', { share: donutShare(attributed, tokens), count: compact(unknown) }) : ''
+  if (coverage) segments.push({ label: t('session.contextOther'), value: unknown, color: 'var(--muted)', note })
+  return `<figure class="session-context-composition">
+    <figcaption><h4>${esc(title)}</h4><span class="muted">${esc(t('session.contextEstimated'))}</span></figcaption>
+    <div class="mix session-context-mix">
+      <div class="session-context-ring">${donut(segments, { size: 116, thickness: 14, label: title, estimated })}</div>
+      <ul class="legend legend-col">${legend}</ul>
+    </div>
+    ${coverage ? `<p class="session-context-coverage muted" title="${esc(note)}">${esc(coverage)}</p>` : ''}
+  </figure>`
 }
 
 function renderContextUsage(context) {
   const heading = `<h3 id="session-context-heading">${esc(t('session.context'))}</h3>`
   if (!context) return `<section class="session-section" aria-labelledby="session-context-heading"><div class="session-section-header">${heading}<span class="muted">${esc(t('session.noContext'))}</span></div></section>`
   const { latest: { tokens, limit, estimated }, turns, compactions, composition } = context
-  const groups = [
-    ['session.contextInstructions', (composition?.startup ?? 0) + (composition?.injected ?? 0)],
-    ['session.contextHistory', (composition?.messages ?? 0) + (composition?.replies ?? 0)],
-    ['session.contextTools', composition?.tools ?? 0],
-    ['session.contextSummary', composition?.compaction ?? 0],
-    ['session.contextOther', composition?.unattributed ?? 0],
-  ].map(([label, count], i) => ({ label: t(label), count, color: `var(--s${i === 4 ? 7 : i + 1})` })).filter(({ count }) => count > 0)
-  const scale = Math.max(tokens, limit ?? 0)
-  const segments = groups.length ? groups : [{ count: tokens, color: 'var(--s1)' }]
   const exact = (value) => value.toLocaleString(getLocale())
   const tokenValue = (value, approximate = false) => value === null ? '—' : `<span title="${esc(exact(value))}">${approximate ? '≈' : ''}${esc(compact(value))}</span>`
   const percent = limit ? (tokens / limit).toLocaleString(getLocale(), { style: 'percent', maximumFractionDigits: 1 }) : ''
-  const mixOpen = $('session-context-mix')?.open
   const turnsOpen = $('session-context-turns')?.open
   const rows = [...turns].reverse().map(({ number, first, peak, firstEstimated, peakEstimated, compactions: count }) => `<tr>
       <th scope="row">${esc(t('session.contextTurn', { n: exact(number) }))}${count ? `<span class="session-context-marker">${esc(t('session.contextCompacted'))}${count > 1 ? ` ×${esc(exact(count))}` : ''}</span>` : ''}</th>
@@ -82,10 +104,8 @@ function renderContextUsage(context) {
       <dt>${esc(t('session.contextLatest'))}</dt>
       <dd><strong>${tokenValue(tokens, estimated)}</strong>${limit ? `<span class="muted"> / ${tokenValue(limit)}</span><span class="session-context-percent">${esc(percent)}</span>` : `<span class="muted"> Tokens</span>`}</dd>
     </dl>
-    ${limit || groups.length ? `<div class="session-context-bar" aria-hidden="true">${segments.map(({ count, color }) => `<span style="width:${100 * count / scale}%;background:${color}"></span>`).join('')}</div>` : ''}
-    ${groups.length ? `<details class="session-context-details" id="session-context-mix"${mixOpen ? ' open' : ''}><summary id="session-context-mix-toggle">${esc(t('session.contextMix'))}</summary>
-      <dl class="session-context-mix">${groups.map(({ label, count, color }) => `<div><dt><i style="background:${color}" aria-hidden="true"></i>${esc(label)}</dt><dd>${tokenValue(count)}</dd></div>`).join('')}</dl>
-    </details>` : ''}
+    ${limit ? `<div class="session-context-bar" aria-hidden="true"><span style="width:${Math.min(100, 100 * tokens / limit)}%"></span></div>` : ''}
+    ${renderContextMix(tokens, composition, estimated)}
     ${rows ? `<details class="session-context-details" id="session-context-turns"${turnsOpen ? ' open' : ''}><summary id="session-context-turn-toggle">${esc(t('session.contextTurns'))}</summary>
       <table class="session-context-table"><thead><tr><th scope="col">${esc(t('session.contextTurnLabel'))}</th><th scope="col">${esc(t('session.contextFirst'))}</th><th scope="col">${esc(t('session.peakBucket'))}</th></tr></thead><tbody>${rows}</tbody></table>
     </details>` : ''}
