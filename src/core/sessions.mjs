@@ -19,7 +19,7 @@ export function sessionKey(provider, host, id) {
 export function createSessionIndex() {
   let snapshot = [];
   let sessions = new Map();
-  let recent = [];
+  let recent = null;
 
   function update(tables) {
     if (snapshot.length === tables.length && snapshot.every(([table, version], i) => table === tables[i] && table.version === version)) return;
@@ -63,7 +63,7 @@ export function createSessionIndex() {
         }
       }
     }
-    recent = [...sessions.values()].map(({ meta }) => meta).sort((a, b) => b.latestAt - a.latestAt || a.key.localeCompare(b.key));
+    recent = null;
   }
 
   function summarize(key, catalog = DEFAULT_CATALOG) {
@@ -76,10 +76,14 @@ export function createSessionIndex() {
     return { ...session.meta, ...session.totals };
   }
 
-  return { update, recent: () => recent, summarize, parts: (key) => sessions.get(key)?.parts ?? [] };
+  function recentSessions() {
+    return recent ??= [...sessions.values()].map(({ meta }) => meta).sort((a, b) => b.latestAt - a.latestAt || a.key.localeCompare(b.key));
+  }
+
+  return { update, recent: recentSessions, summarize, parts: (key) => sessions.get(key)?.parts ?? [] };
 }
 
-export function searchSessionChoices(recent, annotations, query = '', offset = 0) {
+export function searchSessionChoices(recent, annotations, query = '', offset = 0, titles) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = [];
   let skipped = 0;
@@ -89,7 +93,7 @@ export function searchSessionChoices(recent, annotations, query = '', offset = 0
     for (const meta of recent) {
       const label = annotations.get(meta.key);
       if (Boolean(label) !== open) continue;
-      const title = meta.title || label?.title || '';
+      const title = titles?.get(meta.key) || meta.title || label?.title || '';
       if (words.length) {
         const haystack = [title, meta.id, meta.project, meta.model, meta.host, meta.provider, providerLabel(meta.provider)].join(' ').toLowerCase();
         if (!words.every((word) => haystack.includes(word))) continue;

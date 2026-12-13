@@ -6,11 +6,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { DEMO_SOURCES, DEMO_WORKTREE_ROOTS, demoBreakdown, demoRecords } from './demo-data.mjs'
-import { buildReport as buildReportNode } from '../../src/core/report.mjs'
-import { buildExplainPrompt } from '../../src/core/breakdown/explain.mjs'
-import { providerLabel } from '../../src/core/provider-names.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { DEMO_SOURCES, DEMO_WORKTREE_ROOTS, demoRecords, demoSession } from './demo-data.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const { name: pluginName } = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8'))
@@ -21,6 +18,10 @@ mkdirSync(work, { recursive: true })
 
 function chrome() {
   if (process.env.CHROME_BIN) return process.env.CHROME_BIN
+  if (process.platform === 'win32') {
+    const chrome = join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe')
+    if (existsSync(chrome)) return chrome
+  }
   const base = join(homedir(), '.cache', 'ms-playwright')
   for (const dir of existsSync(base) ? readdirSync(base).sort().reverse() : []) {
     for (const rel of ['chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux/chrome', 'chrome-headless-shell-mac-arm64/chrome-headless-shell']) {
@@ -47,12 +48,9 @@ const core = CORE.map((name) => {
 
 const NOW = new Date(2026, 10, 3, 17, 40)
 const records = demoRecords(NOW)
-// Breakdown is made up over the 30-day demo report; Explain prompts come from the real prompt builder.
-const VIEWS = demoBreakdown(buildReportNode(records, { range: '30d', now: NOW }), NOW)
-const EXPLAINS = Object.fromEntries(VIEWS[''].findings.map((f) => [f.id, { ...buildExplainPrompt(f, { harnessLabel: providerLabel(f.harness, 'this agent'), platform: 'darwin' }), estUsd: null }]))
 
 // The panel page, with a stand-in for the worker that runs the real buildReport over demo data.
-function demoPanel(name, { theme = 'dark', actions = '' } = {}) {
+function demoPanel(name, { theme = 'dark', actions = '', session = false, locale = 'en', hour = 22 } = {}) {
   const shim = `<script>(() => {
 const __m = {};
 ${core}
@@ -60,14 +58,22 @@ const RECORDS = ${JSON.stringify(records)};
 const NOW = new Date(${NOW.getTime()});
 const ROOTS = ${JSON.stringify(DEMO_WORKTREE_ROOTS)};
 const SOURCES = ${JSON.stringify(DEMO_SOURCES(NOW.getTime()))};
-const VIEWS = ${JSON.stringify(VIEWS)};
-const EXPLAINS = ${JSON.stringify(EXPLAINS)};
-try { localStorage.setItem('usage-insights.prices-note.1.2.0', '1') } catch {}
+const SESSION = ${JSON.stringify(demoSession(NOW.getTime()))};
+// The two panels in a screenshot may share file storage. Give each frame its own preferences.
+const prefs = new Map([
+  ['usage-insights.locale', ${JSON.stringify(locale)}],
+  ['usage-insights.prices-note.1.2.0', '1'],
+  ['usage-insights.selected-session', ${session ? 'SESSION.key' : "''"}],
+]);
+Object.defineProperty(window, 'localStorage', { value: {
+  getItem: key => prefs.get(key) ?? null,
+  setItem: (key, value) => prefs.set(key, value),
+  removeItem: key => prefs.delete(key),
+} });
 window.__USAGE_PREVIEW__ = async (method, input = {}) => {
-  if (method === 'prices.status') return { version: 'demo', asOf: '2026-11-11', overlay: null, canUndo: false, overrides: null };
-  if (method === 'usage.breakdown') return VIEWS[(input.path || []).join('/')] || VIEWS[''];
-  if (method === 'usage.explain') return EXPLAINS[input.findingId];
-  const { scope, path, findingId, ...query } = input;
+  if (method === 'prices.status') return { version: __m.pricing.DEFAULT_CATALOG.version, asOf: '2026-11-03', overlay: null, canUndo: false, overrides: null };
+  if (method === 'usage.sessions') return { selected: input.selected ? SESSION : null, choices: [SESSION] };
+  const { scope, ...query } = input;
   const opts = { range: '7d', ...query, now: NOW };
   if (scope === 'worktrees') opts.scope = { roots: ROOTS };
   const report = buildReport(RECORDS, opts);
@@ -79,24 +85,31 @@ Date.now = () => NOW.getTime();
 })()</script>`
   const html = panel
     .replace('<html lang="en">', `<html lang="en" class="${theme}">`)
-    .replace('<script>', `${shim}<script>`)
-    // Headless virtual time can freeze a CSS transition halfway, leaving a faded highlight in the shot.
-    .replace('</head>', '<style>*,*::before,*::after{transition:none!important;animation:none!important}</style></head>')
-    .replace('</body>', `<script>document.querySelector('[data-dashboard-mode=global]').click();${actions}</script></body>`)
+    .replace('<script>', () => `${shim}<script>`)
+    .replace('const usageSkyHour = new Date().getHours()', `const usageSkyHour = ${hour}`)
+    .replace('</head>', '<style>*,*::before,*::after{transition:none!important}</style></head>')
+    .replace('</body>', `<script>
+      ${session ? '' : "document.querySelector('[data-dashboard-mode=global]').click();"}
+      ${actions}
+      setTimeout(() => {
+        for (const a of document.getAnimations()) { a.pause(); a.currentTime = 6580 }
+        document.activeElement?.blur()
+      }, 1600)
+    </script></body>`)
   const file = join(work, `${name}.html`)
   writeFileSync(file, html)
   return file
 }
 
 const click = (sel, ms = 300) => `setTimeout(() => document.querySelector(${JSON.stringify(sel)})?.click(), ${ms});`
-// Scrolls so the card holding `sel` starts just below the top edge.
-const scrollTo = (sel, ms = 700, offset = 16) => `setTimeout(() => { const el = document.querySelector(${JSON.stringify(sel)}); const card = el && (el.closest('.card, .grid-2') || el); if (card) window.scrollTo(0, card.getBoundingClientRect().top + window.scrollY - ${offset}); }, ${ms});`
+const scrollTo = (sel, ms = 700) => `setTimeout(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 16); }, ${ms});`
 
 // The Orca mark, read from an Orca install (it is Orca's logo, so it isn't copied into this repo).
 // Set ORCA_LOGO to an SVG path, or the newest AppImage cache under ~/.cache/orca is searched.
 function orcaLogo() {
   const candidates = []
   if (process.env.ORCA_LOGO) candidates.push(process.env.ORCA_LOGO)
+  if (process.env.LOCALAPPDATA) candidates.push(join(process.env.LOCALAPPDATA, 'Programs/orca/resources/app.asar.unpacked/resources/logo.svg'))
   const cache = join(homedir(), '.cache', 'orca', 'appimage')
   if (existsSync(cache)) {
     for (const a of readdirSync(cache)) for (const b of existsSync(join(cache, a)) ? safeList(join(cache, a)) : []) {
@@ -122,14 +135,14 @@ const LOGO = orcaLogo()
 
 // A framed shot in Orca's look: near-black (or soft grey) neutral background, the panel inside an
 // Orca-style window with a slim title bar.
-function frame(name, panels, { width = 1600, height = 1000, title = '', subtitle = '', bg = 'dark' } = {}) {
+function frame(name, panels, { width = 1600, height = 1000, scale = 1, title = '', subtitle = '', bg = 'dark' } = {}) {
   const dark = bg === 'dark'
   const BAR = 36
   const logo = (h, invert) => (LOGO ? `<img src="${LOGO}" style="height:${h}px;${invert ? 'filter:invert(1);' : ''}" alt="">` : '')
   const items = panels.map((p) => `<div class="win ${(p.theme ? p.theme === 'dark' : dark) ? 'wd' : 'wl'}" style="width:${p.w}px">
     <div class="bar"><span class="brand">${logo(13, !(p.theme ? p.theme === 'dark' : dark))}<b>Orca</b></span><span class="tab">${pluginName}</span><span class="dots"><i></i><i></i><i></i></span></div>
-    <iframe src="file://${p.file}" width="${p.w}" height="${p.h - BAR}" scrolling="no"></iframe></div>`).join('')
-  const text = title ? `<div class="copy">${logo(30, !dark)}<h1>${title}</h1><p>${subtitle}</p><small>Reads Claude Code and Codex transcripts on this machine and on SSH hosts you add. Nothing is uploaded.</small></div>` : ''
+    <iframe src="${pathToFileURL(p.file).href}" width="${p.w}" height="${p.h - BAR}" scrolling="no"></iframe></div>`).join('')
+  const text = title ? `<div class="copy">${logo(30, !dark)}<h1>${title}</h1><p>${subtitle}</p><small>Claude Code · Codex · OpenCode · Antigravity CLI</small></div>` : ''
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 body{display:flex;align-items:center;justify-content:center;gap:56px;background:${dark
@@ -157,36 +170,29 @@ li{display:flex;gap:12px;align-items:center}li::before{content:"";width:6px;heig
   const file = join(work, `${name}-frame.html`)
   writeFileSync(file, html)
   const png = join(out, `${name}.png`)
-  execFileSync(CHROME, ['--no-sandbox', '--hide-scrollbars', '--allow-file-access-from-files', '--force-device-scale-factor=1', `--window-size=${width},${height}`, '--virtual-time-budget=6000', `--screenshot=${png}`, `file://${file}`], { stdio: 'ignore' })
+  execFileSync(CHROME, ['--headless', '--hide-scrollbars', '--allow-file-access-from-files', `--force-device-scale-factor=${scale}`, `--window-size=${width},${height}`, '--virtual-time-budget=6000', `--screenshot=${png}`, pathToFileURL(file).href], { stdio: 'ignore' })
   return png
 }
 
 const shots = []
 // Cover: title + the overview.
-shots.push(frame('cover', [{ file: demoPanel('cover', { actions: click('[data-range="30d"]') }), w: 1080, h: 900 }], { title: pluginName, subtitle: 'Token use and estimated API cost for your Claude Code and Codex sessions, by day, project, model and machine.' }))
+shots.push(frame('cover', [{ file: demoPanel('cover', { actions: click('[data-range="30d"]') }), w: 1080, h: 900 }], { title: pluginName, subtitle: 'Track tokens, context and estimated API costs for one session or across your machines.' }))
 // 1. Overview, wide.
 shots.push(frame('screenshot-overview', [{ file: demoPanel('overview', { actions: click('[data-range="30d"]') }), w: 1440, h: 880 }]))
-// 2. Cost view: daily cost and the breakdown.
-shots.push(frame('screenshot-cost', [{ file: demoPanel('cost', { actions: click('[data-range="30d"]') + click('[data-metric=cost]', 600) + scrollTo('#daily', 1100) }), w: 1440, h: 880 }]))
+// 2. Show only the cost curve, followed by the token mix and ranking.
+shots.push(frame('screenshot-cost', [{ file: demoPanel('cost', { actions: click('[data-range="30d"]') + click('[data-trend-visible=tokens]', 600) + scrollTo('#trend-section', 1100) }), w: 1120, h: 920 }]))
 // 3. Filters menu open, worktrees only.
 shots.push(frame('screenshot-filters', [{ file: demoPanel('filters', { actions: click('[data-scope=worktrees]') + click('#filters-btn', 700) }), w: 1440, h: 880 }]))
 // 4. Activity calendar and rhythm, light theme.
-shots.push(frame('screenshot-activity', [{ file: demoPanel('activity', { theme: 'light', actions: click('[data-range="90d"]') + scrollTo('#calendar', 900) }), w: 1440, h: 880 }], { bg: 'light' }))
-// 5. Sidebar width, dark and light side by side.
-shots.push(frame('screenshot-sidebar', [
-  { file: demoPanel('side-dark', {}), w: 420, h: 900, theme: 'dark' },
-  { file: demoPanel('side-light', { theme: 'light', actions: scrollTo('#breakdown', 800) }), w: 420, h: 900, theme: 'light' },
-]))
-
-// 6. Breakdown: where the spend went, drilled into one project's src folder.
-const atlas = '/Users/sam/code/atlas-web'
-const blur = (ms) => `setTimeout(() => document.activeElement?.blur?.(), ${ms});`
-const breakdown = click('[data-range="30d"]') + click('[data-view=breakdown]', 600)
-shots.push(frame('screenshot-breakdown', [{ file: demoPanel('breakdown', { actions: breakdown + click(`button.node[data-key="${atlas}"]`, 1000) + click('button.node[data-key="src"]', 1400) + blur(1800) }), w: 1440, h: 880 }]))
-// 7. Patterns worth a look.
-shots.push(frame('screenshot-patterns', [{ file: demoPanel('patterns', { actions: breakdown + `setTimeout(() => { const el = document.getElementById('bd-find-title'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 24) }, 1100);` + blur(1300) }), w: 1440, h: 880 }]))
-// 8. The Explain prompt for one pattern.
-shots.push(frame('screenshot-explain', [{ file: demoPanel('explain', { actions: breakdown + click('[data-explain="large-results:demo1"]', 1100) + blur(1500) }), w: 1440, h: 880 }]))
+shots.push(frame('screenshot-activity', [{ file: demoPanel('activity', { theme: 'light', actions: click('[data-range="90d"]') + click('[data-trend-mode=calendar]', 500) + click('#mix-section summary', 650) + click('#ranking-section summary', 700) + click('#rhythm-toggle', 750) + scrollTo('#trend-section', 900) }), w: 1080, h: 920 }], { bg: 'light' }))
+// 5. Both sidebar views at the same time of day, localized for each README.
+for (const [suffix, locale] of [['', 'en'], ['-zh', 'zh-CN']]) {
+  const hour = 14
+  shots.push(frame(`screenshot-sidebar${suffix}`, [
+    { file: demoPanel(`side-dark${suffix}`, { session: true, locale, hour }), w: 440, h: 1050, theme: 'dark' },
+    { file: demoPanel(`side-light${suffix}`, { theme: 'light', locale, hour }), w: 440, h: 1050, theme: 'light' },
+  ], { width: 1040, height: 1130, scale: 1.5 }))
+}
 
 // Icon: the pixel skyline on a rounded square.
 const art = flatten(readFileSync(join(root, 'src/panel/art.mjs'), 'utf8'))
@@ -196,6 +202,6 @@ const daily = [3,5,4,7,6,9,8,11,10,13].map((v) => ({ total: v }));
 document.getElementById('i').innerHTML = pixelBanner({ generatedAt: new Date(2026,10,3,22).toISOString(), range: '7d', daily, totals: { total: 100, output: 3, turns: 40 }, streak: { current: 9 }, today: { total: 9 }, peakDay: { total: 13 } }, { w: 40, h: 40 });
 document.querySelector('svg').setAttribute('preserveAspectRatio', 'none'); document.querySelector('svg').style.cssText = 'width:256px;height:256px;display:block';
 </script></body></html>`)
-execFileSync(CHROME, ['--no-sandbox', '--hide-scrollbars', '--force-device-scale-factor=1', '--default-background-color=00000000', '--window-size=256,256', '--virtual-time-budget=2000', `--screenshot=${join(out, 'icon.png')}`, `file://${iconHtml}`], { stdio: 'ignore' })
+execFileSync(CHROME, ['--headless', '--hide-scrollbars', '--force-device-scale-factor=1', '--default-background-color=00000000', '--window-size=256,256', '--virtual-time-budget=2000', `--screenshot=${join(out, 'icon.png')}`, pathToFileURL(iconHtml).href], { stdio: 'ignore' })
 
 for (const p of [...shots, join(out, 'icon.png')]) console.log(p.replace(root, ''), `${Math.round(readFileSync(p).length / 1024)} KB`)

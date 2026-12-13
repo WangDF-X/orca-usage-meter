@@ -4,7 +4,7 @@
   "name": "Usage Meter",
   "version": "1.2.1",
   "execution": "trusted-worker",
-  "description": "Charts of Claude Code, Codex, OpenCode and Antigravity CLI token use and estimated API cost by session, day, project, model and machine. Breakdown shows what Claude Code and Codex spend went on, down to the file or command. Reads local records and any SSH hosts you add.",
+  "description": "Track tokens, context usage and estimated API costs for Claude Code, Codex, OpenCode and Antigravity CLI. Inspect a session or compare usage by day, project, model and machine. Reads local records and optional SSH sources.",
   "author": {
     "name": "WangDF-X",
     "url": "https://github.com/WangDF-X"
@@ -120,33 +120,33 @@
   ],
   "cover": {
     "path": "images/cover.png",
-    "alt": "Usage Meter in an Orca window: 30-day token totals, a split by provider and machine, and a daily trend"
+    "alt": "Usage Meter in Orca: 30-day totals and daily token and cost trends"
   },
   "screenshots": [
     {
+      "path": "images/screenshot-sidebar.png",
+      "alt": "Selected session and Global usage side by side in dark and light themes",
+      "caption": "Inspect one session or switch to global usage in the sidebar"
+    },
+    {
       "path": "images/screenshot-overview.png",
-      "alt": "Overview with stat tiles, provider and machine split, totals and a smoothed daily trend per provider",
-      "caption": "The last 30 days, split by provider and by machine"
+      "alt": "Global usage with token totals, cost, cache hit rate and a daily chart",
+      "caption": "Compare token use and estimated cost over 30 days"
     },
     {
       "path": "images/screenshot-cost.png",
-      "alt": "Daily cost bars, a 26-week activity calendar, a weekday by hour rhythm chart and a model breakdown table",
-      "caption": "Cost per day, 26 weeks of activity, and the most expensive models"
+      "alt": "Daily cost curve, token mix, agents and model ranking",
+      "caption": "Isolate the cost curve and compare models"
     },
     {
       "path": "images/screenshot-filters.png",
-      "alt": "Filters menu open with session scope, provider and machine options and a Worktrees only chip",
-      "caption": "Filter to Orca worktrees, one provider or one machine"
+      "alt": "Filters for worktrees, agents, models and machines",
+      "caption": "Narrow the report to the sessions you want"
     },
     {
       "path": "images/screenshot-activity.png",
-      "alt": "Light theme activity calendar, rhythm chart, breakdown, token mix donut and projects",
-      "caption": "Uses your Orca theme colors"
-    },
-    {
-      "path": "images/screenshot-sidebar.png",
-      "alt": "The panel at sidebar width in dark and light themes",
-      "caption": "At sidebar width"
+      "alt": "Activity heatmap and work rhythm in the light theme",
+      "caption": "See 26 weeks of activity and compare usage by weekday and hour"
     }
   ]
 }

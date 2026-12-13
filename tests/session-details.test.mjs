@@ -5,11 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSessionDetails } from '../src/node/session-details.mjs';
 import { readOpenCodeContext } from '../src/node/session-context.mjs';
+import { apportion } from '../src/core/session-context.mjs';
 import { createSessionIndex, searchSessionChoices, sessionKey } from '../src/core/sessions.mjs';
 import { asTable } from '../src/core/table.mjs';
 
 const sqlite = await import('node:sqlite').catch(() => null);
 const started = Date.UTC(2026, 10, 21, 13);
+
+test('context categories add up to the recorded total after rounding', () => {
+  assert.deepEqual(apportion(10, [1, 1, 1]), [4, 3, 3]);
+  assert.deepEqual(apportion(7, [0, 0]), [4, 3]);
+  assert.deepEqual(apportion(0, [1, 2]), [0, 0]);
+  for (let n = 1; n < 50; n++) assert.equal(apportion(n, [3, 0.5, 7, 11]).reduce((a, b) => a + b, 0), n);
+});
 
 test('Codex indexes its historical titles and only uses completed turns for end-to-end TPS', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-codex-details-'));
@@ -299,11 +307,15 @@ test('Antigravity titles fall back to preview when title is empty', { skip: !sql
   const t1 = asTable([{ provider: 'antigravity', sessionId: 'conv-1', ts: started, output: 1 }]);
   const t2 = asTable([{ provider: 'antigravity', sessionId: 'conv-2', ts: started, output: 1 }]);
   const t3 = asTable([{ provider: 'antigravity', sessionId: 'conv-3', ts: started, output: 1 }]);
-  const titles = await createSessionDetails().titles([
+  const details = createSessionDetails();
+  const files = [
     { id: path.join(convDir, 'conv-1.db'), table: t1 },
     { id: path.join(convDir, 'conv-2.db'), table: t2 },
     { id: path.join(convDir, 'conv-3.db'), table: t3 },
-  ], []);
+  ];
+  const restored = await details.titles([files[1]], [], { selectedId: 'conv-2' });
+  assert.deepEqual([...restored], [[sessionKey('antigravity', 'local', 'conv-2'), 'Short preview']]);
+  const titles = await details.titles(files, []);
   assert.equal(titles.get(sessionKey('antigravity', 'local', 'conv-1')), 'Explicit title');
   assert.equal(titles.get(sessionKey('antigravity', 'local', 'conv-2')), 'Short preview');
   assert.equal(titles.get(sessionKey('antigravity', 'local', 'conv-3')), `${'a'.repeat(19)}…`);

@@ -125,7 +125,7 @@ function readConversation(DatabaseSync, path, names, platform, mtime, sessionId)
       if (input + output + cacheRead + cacheWrite === 0) continue;
       generations.push({
         idx, response: text(usage.get(11)), at: timestamp(fields(model.get(9))?.get(4)),
-        model: modelName(text(model.get(21)), text(model.get(19))), input, output, cacheRead, cacheWrite,
+        model: modelIdOf(model), input, output, cacheRead, cacheWrite,
         durationMs: duration(model.get(11)), firstMs: duration(model.get(12)),
       });
     }
@@ -234,7 +234,7 @@ export function readAntigravityContext(db, { catalog = null } = {}) {
     const window = fields(started?.get(10));
     const estimate = count(window, 1);
     const windowLimit = count(window, 4);
-    const modelId = modelName(text(model.get(21)), text(model.get(19)));
+    const modelId = modelIdOf(model);
     const overrideLimit = catalogContextWindow(modelId, catalog);
     const modelLimit = resolveModelContextWindow(modelId, catalog);
     const limit = overrideLimit ?? (modelLimit && (!Number.isFinite(windowLimit) || modelLimit > windowLimit) ? modelLimit : windowLimit);
@@ -371,8 +371,11 @@ function folderPath(uri, platform) {
   try { return fileURLToPath(uri, { windows: platform === 'win32' }); } catch { return ''; }
 }
 
-function modelName(display, id) {
-  const name = display.trim();
+function modelIdOf(model) {
+  // Field 21 is a UI label shared by multiple routes. Keep field 19 verbatim for grouping and lookups.
+  const id = text(model.get(19));
+  if (/^[\w./:@\[\]-]{1,120}$/.test(id)) return id;
+  const name = text(model.get(21)).trim();
   if (/^[\w .()/-]{1,120}$/.test(name)) return name.toLowerCase().replace(/ +\([^()]+\)$/, '').replace(/ +/g, '-');
-  return /^[\w./-]{1,120}$/.test(id) ? id : 'antigravity';
+  return 'antigravity';
 }

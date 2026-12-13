@@ -22,26 +22,27 @@ const CLAUDE_TITLE_MARKERS = ['"custom-title"', '"summary"', '"user"'].map((mark
 export function createSessionDetails(platform = process.platform) {
   const paths = pathFor(platform);
   const indexes = new Map();
+  const selectedTitles = new Map();
   const timing = new Map();
   const contexts = new Map();
   const modelBreakdowns = new Map();
 
-  async function titles(files, folders) {
+  async function titles(files, folders, { selectedId } = {}) {
     const jobs = new Map();
     const claudeFiles = [];
     for (const { id, table } of files) {
       if (!table.length || !paths.isAbsolute(id)) continue;
       const provider = table.nameAt('provider', 0);
       if (provider === 'opencode') {
-        jobs.set(id, { provider, read: () => titlesFromDb(id, ['session_v2', 'session'], 'id') });
+        jobs.set(id, { provider, read: () => titlesFromDb(id, ['session_v2', 'session'], 'id', selectedId) });
       } else if (provider === 'antigravity' && /\.db$/i.test(id)) {
         const file = paths.join(paths.dirname(paths.dirname(id)), 'conversation_summaries.db');
-        jobs.set(file, { provider, read: () => titlesFromDb(file, ['conversation_summaries'], 'conversation_id') });
+        jobs.set(file, { provider, read: () => titlesFromDb(file, ['conversation_summaries'], 'conversation_id', selectedId) });
       } else if (provider === 'claude') {
         const file = paths.join(paths.dirname(id), 'sessions-index.json');
         jobs.set(file, { provider, read: () => fileTitles(file, 'claude') });
         if (/\.jsonl(?:\.zst)?$/i.test(id)) {
-          const sessionId = table.nameAt('sessionId', 0);
+          const sessionId = selectedId ?? table.nameAt('sessionId', 0);
           if (sessionId) claudeFiles.push({ file: id, sessionId });
         }
       }
@@ -54,12 +55,17 @@ export function createSessionDetails(platform = process.platform) {
       const db = entries.filter((name) => /^state_\d+\.sqlite$/.test(name)).sort((a, b) => Number(b.match(/\d+/)[0]) - Number(a.match(/\d+/)[0]))[0];
       if (db) {
         const file = paths.join(path, db);
-        jobs.set(file, { provider: 'codex', read: () => titlesFromDb(file, ['threads'], 'id') });
+        jobs.set(file, { provider: 'codex', read: () => titlesFromDb(file, ['threads'], 'id', selectedId) });
       }
     }));
     const results = await Promise.all([...jobs.values()].map(async ({ provider, read }) => ({ provider, rows: await read() })));
     const labels = new Map();
     for (const { provider, rows } of results) {
+      if (selectedId) {
+        const key = sessionKey(provider, 'local', selectedId);
+        if (rows?.has(selectedId) && !labels.has(key)) labels.set(key, rows.get(selectedId));
+        continue;
+      }
       for (const [id, title] of rows ?? []) {
         const key = sessionKey(provider, 'local', id);
         if (!labels.has(key)) labels.set(key, title);
@@ -70,19 +76,23 @@ export function createSessionDetails(platform = process.platform) {
     if (missingClaude.length) {
       const fallback = await Promise.all(missingClaude.map(async ({ file, sessionId }) => {
         keepKeys.add(file);
-        const title = await fileMemo(indexes, file, () => transcriptKey(file), () => readClaudeTranscriptTitle(file, sessionId));
+        const title = await fileMemo(selectedId ? selectedTitles : indexes, selectedId ? JSON.stringify([file, sessionId]) : file,
+          () => transcriptKey(file), () => readClaudeTranscriptTitle(file, sessionId));
         return [sessionKey('claude', 'local', sessionId), title];
       }));
       for (const [key, title] of fallback) {
         if (title && !labels.has(key)) labels.set(key, title);
       }
     }
-    for (const file of indexes.keys()) if (!keepKeys.has(file)) indexes.delete(file);
+    if (!selectedId) for (const file of indexes.keys()) if (!keepKeys.has(file)) indexes.delete(file);
+    while (selectedTitles.size > 24) selectedTitles.delete(selectedTitles.keys().next().value);
     return labels;
   }
 
-  async function titlesFromDb(file, tables, idColumn) {
-    return fromDb(indexes, file, file, (db) => {
+  async function titlesFromDb(file, tables, idColumn, selectedId) {
+    // A single-session read must neither scan all titles nor replace the picker's complete index.
+    const key = selectedId ? JSON.stringify([file, selectedId]) : file;
+    return fromDb(selectedId ? selectedTitles : indexes, key, file, (db) => {
       const titles = new Map();
       for (const table of tables) {
         const columns = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(({ name }) => name));
@@ -94,7 +104,8 @@ export function createSessionDetails(platform = process.platform) {
         const sql = hasPreview
           ? `SELECT ${idColumn} AS id, ${title} AS title, preview FROM ${table}`
           : `SELECT ${idColumn} AS id, ${title} AS title FROM ${table}`;
-        for (const row of db.prepare(sql).iterate()) {
+        const rows = selectedId ? db.prepare(`${sql} WHERE ${idColumn} = ?`).iterate(selectedId) : db.prepare(sql).iterate();
+        for (const row of rows) {
           if (titles.has(row.id)) continue;
           const explicit = cleanTitle(row.title);
           addTitle(titles, row.id, explicit || (hasPreview ? truncatePreview(row.preview) : ''));

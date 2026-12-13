@@ -1,6 +1,4 @@
-// Display names per provider (the `provider` column of a usage record), for the panel, the worker and
-// Explain prompts. Pure, and bundled into the panel by scripts/build.mjs. A provider added to the
-// scanner gets its name here.
+// Agent names for the panel and worker, keyed by the `provider` column of a usage record.
 export const PROVIDER_LABELS = Object.freeze({ claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity CLI' })
 
 export function providerLabel(provider, fallback = provider) {

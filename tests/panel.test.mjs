@@ -16,13 +16,13 @@ function sampleReport(range = '7d', includeCache = true) {
       { day: '2026-11-02', provider: 'claude', model: 'claude-opus-5-5', input: 1234567, output: 4000, cacheRead: 20000, cacheWrite: 90, total: includeCache ? 1258657 : 1238567 },
     ],
     generatedAt: '2026-11-03T20:23:29.000Z', range, providers: ['claude', 'codex'],
-    totals: { input: 21000, output: 10500, cacheRead: 189000, cacheWrite: 6300, total: 226800, costUsd: 21, hasUnpriced: true, sessions: 3, turns: 42, cacheReuseRate: 0.9 },
+    totals: { input: 21000, output: 10500, cacheRead: 189000, cacheWrite: 6300, total: 226800, costUsd: 21, cacheSavingsUsd: 12.5, hasUnpriced: true, sessions: 3, turns: 42, cacheReuseRate: 0.9 },
     today: { total: 64800, costUsd: 6 },
     daily,
     calendar: Array.from({ length: 182 }, (_, i) => ({ day: new Date(2026, 4, 5 + i).toLocaleDateString('en-CA'), total: i % 4 ? i * 10 : 0 })),
     punchCard: Array.from({ length: 168 }, (_, i) => i % 7),
-    byModel: [{ model: 'claude-opus-5-5', total: 200000, costUsd: 20, share: 0.88 }, { model: 'gpt-5-codex', total: 26800, costUsd: null, share: 0.12 }],
-    byProject: [{ project: 'pyrosome', total: 226800, share: 1 }],
+    byModel: [{ model: 'claude-opus-5-5', provider: 'claude', total: 200000, costUsd: 20, share: 0.88, sessions: 2 }, { model: 'gpt-5-codex', provider: 'codex', total: 26800, costUsd: null, share: 0.12, sessions: 1 }],
+    byProject: [{ project: 'pyrosome', total: 226800, costUsd: 21, share: 1, sessions: 3 }],
     byProvider: [{ provider: 'claude', total: 200000, costUsd: 20, share: 0.88 }, { provider: 'codex', total: 26800, costUsd: null, share: 0.12 }],
     streak: { current: 6, longest: 9 },
     hosts: ['local', 'ssh:devbox'],
@@ -44,8 +44,10 @@ function sampleReport(range = '7d', includeCache = true) {
 
 function fakeDom() {
   const els = new Map()
+  const opened = new Set(['trend-section', 'mix-section', 'ranking-section', 'session-context-section', 'session-performance-section', 'session-activity-section', 'session-models'])
   const make = (id) => ({
-    id, innerHTML: '', textContent: '', value: '', focus() {}, hidden: false, checked: true, dataset: {}, style: {},
+    id, html: '', writes: 0, open: opened.has(id), lastElementChild: {}, textContent: '', value: '', focus() {}, hidden: false, checked: true, dataset: {}, style: {},
+    get innerHTML() { return this.html }, set innerHTML(html) { this.writes++; this.html = html },
     classList: { add() {}, remove() {}, toggle() {} },
     attrs: {}, setAttribute(k, v) { this.attrs[k] = v }, getAttribute(k) { return this.attrs[k] },
     listeners: {}, addEventListener(t, f) { this.listeners[t] = f },
@@ -58,6 +60,10 @@ function fakeDom() {
   }
 }
 
+function switchTo(els, dashboardMode) {
+  els.get('dashboard-mode').listeners.click({ target: { closest: () => ({ dataset: { dashboardMode } }) } })
+}
+
 test('built panel is a single classic script with no module syntax', () => {
   execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root })
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
@@ -68,35 +74,71 @@ test('built panel is a single classic script with no module syntax', () => {
   assert.match(html, /connect-src 'none'/)
 })
 
-test('panel requests a report and renders every section', async () => {
+test('both scopes share animated statistics and global usage has no measure switch', () => {
+  const html = readFileSync(new URL('../src/panel/panel.html', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /id="metric"|data-metric=|global-hero/)
+  assert.ok(html.indexOf('id="ranges"') < html.indexOf('id="kpis"'))
+  assert.doesNotMatch(html, /id="daily-cost"|id="cost-trend"/)
+  assert.doesNotMatch(html, /id="selection-summary"/)
+  assert.doesNotMatch(html, /id="global-title"/)
+  assert.match(html, /class="usage-query"/)
+  assert.doesNotMatch(html, /id="range-label"/)
+  assert.match(html, /class="range-nav" role="radiogroup" aria-label="Range"/)
+  assert.match(html, /data-i18n="toolbar.filterConditions"/)
+  assert.match(html, /class="range-nav"/)
+  assert.ok(html.indexOf('id="sources"') < html.indexOf('id="kpis"'))
+  const css = readFileSync(new URL('../src/panel/panel.css', import.meta.url), 'utf8')
+  const queryStyle = css.match(/\.usage-query \{([^}]+)\}/)[1]
+  assert.doesNotMatch(queryStyle, /background|border|padding/, 'controls are not a separate visual card')
+  assert.match(css, /\.query-actions \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/, 'source controls must not reserve a phantom flex-wrap row')
+  assert.ok(html.indexOf('id="updated"') < html.indexOf('id="kpis"'))
+  assert.equal(html.match(/class="usage-hero"/g).length, 2)
+  assert.match(html, /id="session-banner" aria-hidden="true"/)
+  assert.match(html, /id="banner" aria-hidden="true"/)
+  for (const id of ['trend-section', 'mix-section', 'ranking-section']) {
+    assert.match(html, new RegExp(`<details[^>]+id="${id}" open`))
+  }
+})
+
+test('the global panel requests a report on first use and defers folded sections', async () => {
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
   const { els, document } = fakeDom()
+  const banner = document.getElementById('banner')
+  banner.parentElement = { clientWidth: 360, clientHeight: 360, lastElementChild: { offsetTop: 184 } }
+  banner.getAnimations = () => []
   const calls = []
   const orca = {
-    plugin: { request: async (name, input) => { calls.push([name, input]); return sampleReport(input.range, input.includeCache) }, on() {} },
+    plugin: { request: async (name, input) => { calls.push([name, input]); return name === 'prices.status' ? null : sampleReport(input.range, input.includeCache) }, on() {} },
     on() {},
   }
   const ctx = vm.createContext({ document, orca, window: { innerWidth: 800, innerHeight: 600 }, console, Date, Intl, JSON, Math })
   vm.runInContext(script, ctx)
+  assert.deepEqual(calls, [], 'no usage or price requests for an empty session view')
+  switchTo(els, 'global')
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(JSON.stringify(calls.find(([name]) => name === 'usage.report')), JSON.stringify(['usage.report', { range: '7d', includeCache: true }]))
   const get = (id) => els.get(id)
-  assert.match(get('tiles').innerHTML, /226\.8k/)
-  assert.match(get('tiles').innerHTML, /Cache hit rate/)
-  assert.match(get('tiles').innerHTML, /reuse/)
-  assert.match(get('tiles').innerHTML, /\$21\.00\+/)
+  assert.match(get('global-primary').innerHTML, /226\.8k/)
+  assert.match(get('global-secondary').innerHTML, /Cache hit rate/)
+  assert.match(get('global-secondary').innerHTML, /reuse/)
+  assert.match(get('global-secondary').innerHTML, /\$12\.50 saved/)
+  assert.match(get('global-primary').innerHTML, /\$21\.00\+/)
   assert.match(get('daily').innerHTML, /<svg/)
-  assert.match(get('calendar').innerHTML, /cell q4/)
+  assert.equal(els.has('punch'), false)
+  get('rhythm-section').open = true
+  get('rhythm-section').listeners.toggle()
   assert.match(get('punch').innerHTML, /<circle/)
   assert.match(get('donut').innerHTML, /stroke-dasharray/)
-  assert.match(get('breakdown').innerHTML, /claude-opus-5-5/)
-  assert.match(get('breakdown').innerHTML, /share-line/)
-  assert.match(get('trend').innerHTML, /<path d="M/)
-  assert.match(get('typebar').innerHTML, /<svg/)
-  assert.match(get('totals').innerHTML, /Cache savings/)
+  assert.match(get('ranking-list-wrap').innerHTML, /claude-opus-5-5/)
+  assert.match(get('ranking-list-wrap').innerHTML, /global-rank-bar-fill/)
   assert.match(get('ov-providers').innerHTML, /Claude Code/)
-  assert.match(get('banner').innerHTML, /crispEdges/)
+  assert.match(banner.innerHTML, /viewBox="0 0 90 90"/)
+  assert.match(banner.innerHTML, /crispEdges/)
+  assert.match(get('daily').innerHTML, /class="token-area"/)
+  assert.match(get('daily').innerHTML, /class="cost-line"/)
+  assert.match(get('daily-sub').textContent, /Left: Tokens · Right: Cost/)
+  assert.match(get('updated').textContent, /Updated .* · .+/)
   assert.match(get('providers').innerHTML, /Codex/)
   assert.equal(get('content').hidden, false)
   assert.match(get('hosts').innerHTML, /devbox/)
@@ -107,7 +149,15 @@ test('panel requests a report and renders every section', async () => {
   assert.match(get('hosts').innerHTML, /This machine/)
   assert.match(get('sources').innerHTML, /src error/)
   assert.match(get('notice').textContent, /SSH login was refused/)
-  assert.equal(get('ov-hosts').hidden, false)
+  assert.equal(get('ov-hosts-wrap').hidden, false)
+  get('trend-mode').listeners.click({ target: { closest: () => ({ dataset: { trendMode: 'provider' } }) } })
+  assert.match(get('daily').innerHTML, /<path d="M/)
+  get('trend-mode').listeners.click({ target: { closest: () => ({ dataset: { trendMode: 'calendar' } }) } })
+  assert.match(get('daily').innerHTML, /cell q4/)
+  assert.equal(get('calendar-scale').hidden, false)
+  get('bd-mode').listeners.click({ target: { closest: () => ({ dataset: { mode: 'project' } }) } })
+  assert.match(get('ranking-list-wrap').innerHTML, /pyrosome/)
+  assert.equal(banner.writes, 1, 'local interactions keep the animated ocean intact')
   assert.match(html, /data-range="7d" aria-checked="true">7d/)
   assert.match(html, /data-range="1d" aria-checked="false" tabindex="-1">Today/)
   get('ranges').listeners.click({ target: { closest: () => ({ dataset: { range: '1d', includeCache: true } }) } })
@@ -124,33 +174,129 @@ test('panel shows an error state when the worker fails', async () => {
   const { els, document } = fakeDom()
   const orca = { plugin: { request: async () => { throw new Error('unavailable') }, on() {} }, on() {} }
   vm.runInContext(script, vm.createContext({ document, orca, window: {}, console, Date, Intl, JSON, Math }))
+  switchTo(els, 'global')
   await new Promise((r) => setTimeout(r, 20))
   assert.match(els.get('status').textContent, /unavailable/)
   assert.equal(els.get('status').hidden, false)
 })
 
-async function mountPanel(makeReport = (input) => sampleReport(input.range, input.includeCache), settings, makeSessions) {
+async function mountPanel(makeReport = (input) => sampleReport(input.range, input.includeCache), settings, makeSessions, storedKey, priceStatus) {
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
   const { els, document } = fakeDom()
   const calls = []
   const pluginEvents = {}
-  // Price requests (the footer line) are not part of what these tests check.
-  const orca = { plugin: { request: async (name, input) => { if (name.startsWith('prices.')) return null; calls.push(JSON.parse(JSON.stringify({ name, input }))); return name === 'usage.sessions' ? makeSessions(input) : makeReport(input) }, on(name, handler) { pluginEvents[name] = handler } }, on() {}, settings }
+  const prices = []
+  const orca = { plugin: { request: async (name, input) => {
+    if (name.startsWith('prices.')) { prices.push(name); return priceStatus?.() ?? null }
+    calls.push(JSON.parse(JSON.stringify({ name, input })))
+    return name === 'usage.sessions' ? makeSessions(input) : makeReport(input)
+  }, on(name, handler) { pluginEvents[name] = handler } }, on() {}, settings }
+  const localStorage = { getItem: (key) => key === 'usage-insights.selected-session' ? storedKey : null }
   const viewport = { innerWidth: 320, innerHeight: 600 }
   const events = {}
-  vm.runInContext(script, vm.createContext({ document, orca, window: viewport, addEventListener: (name, handler) => { events[name] = handler }, console, Date, Intl, JSON, Math, setTimeout, clearTimeout }))
+  vm.runInContext(script, vm.createContext({ document, localStorage, orca, window: viewport, addEventListener: (name, handler) => { events[name] = handler }, console, Date, Intl, JSON, Math, setTimeout, clearTimeout }))
+  if (!makeSessions) switchTo(els, 'global')
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
   await settle()
-  const get = (id) => els.get(id)
+  const get = (id) => document.getElementById(id)
   const click = (id, dataset) => get(id).listeners.click({ target: { closest: () => ({ dataset }) } })
-  return { calls, get, click, settle, viewport, events, pluginEvents }
+  return { calls, prices, get, click, settle, viewport, events, pluginEvents }
 }
+
+test('restore, search, refresh and background updates request only the data needed by the visible scope', async () => {
+  const key = 'saved-session'
+  const { calls, prices, click, get, settle, pluginEvents } = await mountPanel(undefined, undefined, () => ({ selected: null }), key)
+  const selection = { name: 'usage.sessions', input: { selected: key } }
+  assert.deepEqual(calls, [selection])
+  assert.deepEqual(prices, [])
+  click('session-choose')
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', offset: 0 } })
+  get('session-picker').close()
+  await get('refresh').listeners.click()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { selected: key, refresh: true } })
+  await pluginEvents['usage.changed']()
+  assert.deepEqual(calls.at(-1), selection)
+  assert.equal(get('global-primary').writes, 0)
+  click('dashboard-mode', { dashboardMode: 'global' })
+  await settle()
+  assert.deepEqual(prices, ['prices.status'])
+  click('ranges', { range: '30d' })
+  await settle()
+  assert.deepEqual(calls.slice(4).map(c => c.name), ['usage.report', 'usage.report'])
+  click('dashboard-mode', { dashboardMode: 'session' })
+  click('dashboard-mode', { dashboardMode: 'global' })
+  await settle()
+  assert.equal(calls.length, 6, 'switching between fresh views needs no requests')
+  await pluginEvents['usage.changed']()
+  assert.equal(calls.at(-1).name, 'usage.report')
+  assert.equal(prices.length, 1, 'usage updates do not re-fetch price metadata')
+  await get('refresh').listeners.click()
+  assert.equal(calls.at(-1).name, 'usage.refresh')
+  click('dashboard-mode', { dashboardMode: 'session' })
+  await settle()
+  assert.deepEqual(calls.at(-1), selection)
+})
+
+test('late price metadata, price events and local overrides refresh the price line independently of the charts', async () => {
+  let version = 'a'
+  const pending = []
+  const { get, click, settle, prices, pluginEvents } = await mountPanel(
+    () => ({ ...sampleReport(), prices: { version } }), undefined, undefined, null,
+    () => new Promise(resolve => pending.push(resolve)),
+  )
+  click('dashboard-mode', { dashboardMode: 'session' })
+  pending.shift()({ version, asOf: '2026-10-01' })
+  await settle()
+  assert.equal(get('prices').writes, 0)
+  click('dashboard-mode', { dashboardMode: 'global' })
+  assert.match(get('prices').innerHTML, /2026-10-01/)
+  assert.equal(get('daily').writes, 1, 'late prices alone do not redraw the report')
+  version = 'b'
+  await pluginEvents['usage.changed']({ pricesChanged: true })
+  assert.equal(prices.length, 2, 'the new report shares the pending status read')
+  pending.shift()({ version, asOf: '2026-10-02' })
+  await settle()
+  assert.match(get('prices').innerHTML, /2026-10-02/)
+  version = 'c'
+  await get('refresh').listeners.click()
+  pending.shift()({ version, asOf: '2026-10-03' })
+  await settle()
+  assert.match(get('prices').innerHTML, /2026-10-03/)
+  assert.equal(prices.length, 3)
+})
+
+test('a late report waits for visibility and rapid range changes draw only the final result', async () => {
+  const pending = []
+  const { get, click, settle, calls } = await mountPanel(() => new Promise(resolve => pending.push(resolve)))
+  click('dashboard-mode', { dashboardMode: 'session' })
+  pending.shift()(sampleReport())
+  await settle()
+  assert.equal(get('daily').writes, 0)
+  assert.equal(get('refresh').disabled, false)
+  click('dashboard-mode', { dashboardMode: 'global' })
+  assert.equal(get('daily').writes, 1)
+  get('mix-section').open = false
+  for (const range of ['1d', '90d', '30d']) click('ranges', { range })
+  pending.shift()(sampleReport('1d'))
+  await settle()
+  assert.deepEqual(calls.map(c => c.input.range), ['7d', '1d', '30d'])
+  assert.equal(get('daily').writes, 1)
+  pending.shift()(sampleReport('30d'))
+  await settle()
+  assert.equal(get('daily').writes, 2)
+  assert.equal(get('donut').writes, 1)
+  get('mix-section').open = true
+  get('mix-section').listeners.toggle()
+  assert.equal(get('donut').writes, 2)
+  assert.equal(get('daily').writes, 2)
+})
 
 test('picker safely renders titles and the selected session stays independent of global filters', async () => {
   const session = { key: 'session-key', id: 'ses_123', provider: 'opencode', project: 'Console UI', model: 'gpt-5.4', host: 'ssh:devbox', latestAt: Date.now(), title: '<Refactor>', open: true }
   let composition = { injected: 10_000, instructionFiles: 3_000, toolCatalog: 2_000, messages: 15_000, replies: 2_000, tools: 30_000, compaction: 1_000 }
-  const { get, click, calls, settle } = await mountPanel(undefined, undefined, ({ query, selected }) => ({
+  const { get, click, calls, settle, pluginEvents } = await mountPanel(undefined, undefined, ({ query, selected }) => ({
     choices: query === undefined ? undefined : [session],
     selected: selected ? {
       ...session, input: 300, output: 200, cacheRead: 1000, total: 1500, costUsd: 0.12,
@@ -176,9 +322,9 @@ test('picker safely renders titles and the selected session stays independent of
   assert.equal(get('session-title').textContent, '<Refactor>')
   assert.match(get('session-context').innerHTML, /OpenCode.*Console UI/)
   assert.doesNotMatch(get('session-context').innerHTML, /devbox|ses_123|gpt-5\.4/)
-  assert.match(get('session-summary').innerHTML, /1\.5k/)
-  assert.match(get('session-summary').innerHTML, /<dt>Total tokens<\/dt>[\s\S]*<dt>Est\. cost<\/dt>[\s\S]*<dl class="session-kpi-row session-token-row">[\s\S]*<dt>Input<\/dt><dd title="300">300<\/dd>[\s\S]*<dt>Output<\/dt><dd title="200">200<\/dd>[\s\S]*<dt>Cache read<\/dt><dd title="1,000">1k<\/dd>/)
-  assert.doesNotMatch(get('session-summary').innerHTML, /Cache write|session-token-toggle/)
+  assert.match(get('session-primary').innerHTML, /<dt>Total tokens<\/dt>[\s\S]*1\.5k[\s\S]*<dt>Est\. cost<\/dt>/)
+  assert.match(get('session-secondary').innerHTML, /<dt>Input<\/dt><dd title="300">300<\/dd>[\s\S]*<dt>Output<\/dt><dd title="200">200<\/dd>[\s\S]*<dt>Cache read<\/dt><dd title="1,000">1k<\/dd>/)
+  assert.doesNotMatch(get('session-secondary').innerHTML, /Cache write|session-token-toggle/)
   assert.match(get('session-summary').innerHTML, /<dt>Latest<\/dt><dd>500<\/dd>/)
   assert.match(get('session-summary').innerHTML, /id="session-models" open><summary[^>]*>Model usage ranking<\/summary>/)
   assert.match(get('session-summary').innerHTML, /<ol class="session-models">.*opencode\/gpt-5\.4<span class="session-model-provider">opencode<\/span>.*opencode\/gpt-5\.3.*<\/ol>/)
@@ -186,27 +332,44 @@ test('picker safely renders titles and the selected session stays independent of
   assert.match(get('session-summary').innerHTML, /125 tok\/s/)
   assert.deepEqual(get('session-summary').innerHTML.match(/\d+ samples/g), ['2 samples'])
   assert.match(get('session-summary').innerHTML, /Latest recorded request[\s\S]*68k[\s\S]*200k[\s\S]*34%/)
+  assert.match(get('session-summary').innerHTML, /id="session-context-toggle">[\s\S]*?class="session-context-current" title="Current context: 68,000 Tokens">68k Tokens<\/span>[\s\S]*?<\/summary>/)
   assert.match(get('session-summary').innerHTML, /Current context composition[\s\S]*Estimated[\s\S]*<svg[\s\S]*Usage by turn/)
   assert.match(get('session-summary').innerHTML, /data-tip="[^"]*Tool results[^"]*30000[^"]*44\.1%/)
   assert.match(get('session-summary').innerHTML, /Instruction files<\/span>[\s\S]*User messages<\/span>[\s\S]*Assistant messages<\/span>[\s\S]*Tool catalog<\/span>/)
   assert.match(get('session-summary').innerHTML, /data-tip="[^"]*Unattributed[^"]*5000[^"]*7\.4%[^"]*records cannot identify[^"]*"[^>]*stroke="var\(--muted\)"/)
   assert.doesNotMatch(get('session-summary').innerHTML, /Unattributed<\/span>/)
   assert.match(get('session-summary').innerHTML, /Attributed 92\.6% · 5k tokens unattributed/)
-  assert.match(get('session-summary').innerHTML, /Usage by turn[\s\S]*First request[\s\S]*Turn 2[\s\S]*Turn 1[\s\S]*Compacted[\s\S]*51k[\s\S]*84k/)
+  assert.doesNotMatch(get('session-summary').innerHTML, /First request/)
+  const turns = get('session-context-turns')
+  turns.open = true
+  get('session-summary').listeners.toggle({ target: turns })
+  assert.match(turns.lastElementChild.innerHTML, /First request[\s\S]*Turn 2[\s\S]*Turn 1[\s\S]*Compacted[\s\S]*51k[\s\S]*84k/)
+  for (const id of ['session-context-section', 'session-performance-section', 'session-activity-section']) {
+    assert.match(get('session-summary').innerHTML, new RegExp(`<details[^>]+id="${id}" open`))
+    get(id).open = false
+  }
   click('dashboard-mode', { dashboardMode: 'global' })
   assert.equal(get('session-panel').hidden, true)
   assert.equal(get('global-panel').hidden, false)
   click('ranges', { range: '1d' })
   await settle()
-  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { selected: session.key } })
-  assert.match(get('session-summary').innerHTML, /1\.5k/)
+  assert.deepEqual(calls.at(-1), { name: 'usage.report', input: { range: '1d', includeCache: true } })
+  assert.match(get('session-primary').innerHTML, /1\.5k/)
   composition = null
+  await pluginEvents['usage.changed']()
   click('dashboard-mode', { dashboardMode: 'session' })
   await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { selected: session.key } })
   assert.equal(get('session-panel').hidden, false)
   assert.equal(get('global-panel').hidden, true)
-  assert.match(get('session-summary').innerHTML, /The available records do not break down this request\.[\s\S]*Usage by turn/)
-  assert.doesNotMatch(get('session-summary').innerHTML, /session-context-ring/)
+  for (const id of ['session-context-section', 'session-performance-section', 'session-activity-section']) {
+    assert.doesNotMatch(get('session-summary').innerHTML, new RegExp(`id="${id}" open`), 'session sections retain their collapsed state after data updates')
+  }
+  assert.doesNotMatch(get('session-summary').innerHTML, /session-context-ring|Usage by turn|650 ms|session-activity-bars/)
+  const context = get('session-context-section')
+  context.open = true
+  get('session-summary').listeners.toggle({ target: context })
+  assert.match(context.lastElementChild.innerHTML, /The available records do not break down this request\.[\s\S]*Usage by turn/)
 })
 
 test('custom dates validate before requesting, allow one local day, and presets discard dates', async () => {
@@ -264,13 +427,10 @@ test('cache switch requests consistent totals and token charts, and reset querie
   get('cache').listeners.change({ target: { checked: false } })
   await settle()
   assert.equal(calls.at(-1).input.includeCache, false)
-  assert.equal(get('hero-total').textContent, '31.5k')
-  assert.match(get('totals').innerHTML, /Processed tokens<\/span><strong>31.5k/)
-  assert.doesNotMatch(get('totals').innerHTML, /Cache read|Cache write/)
-  assert.doesNotMatch(get('type-legend').innerHTML, /Cache read|Cache write/)
+  assert.match(get('global-primary').innerHTML, /31\.5k/)
   assert.doesNotMatch(get('daily-legend').innerHTML, /Cache read|Cache write/)
   assert.doesNotMatch(get('mix-legend').innerHTML, /Cache read|Cache write/)
-  assert.match(get('selection-summary').textContent, /Excludes cache tokens/)
+  assert.match(get('daily-sub').textContent, /cache tokens left out/)
   get('filters-reset').listeners.click()
   await settle()
   assert.deepEqual(calls.at(-1).input, { range: '7d', includeCache: true })
@@ -306,7 +466,7 @@ test('an unknown or unreadable Default range opens on 7d, and a range picked bef
 })
 
 test('a background load, a failed pick or a no-op pick before the Default range is read', async () => {
-  // A usage.changed load that starts without the setting is redone on the default.
+  // The pending initial load already covers usage changes.
   let answer
   let mounted = await mountPanel(undefined, { get: () => new Promise((resolve) => { answer = resolve }) })
   mounted.pluginEvents['usage.changed']()
@@ -314,7 +474,7 @@ test('a background load, a failed pick or a no-op pick before the Default range 
   answer('30d')
   await mounted.settle()
   await mounted.settle()
-  assert.deepEqual(mounted.calls.map((c) => c.input.range), ['7d', '30d'])
+  assert.deepEqual(mounted.calls.map((c) => c.input.range), ['30d'])
   // A picked range whose load fails is kept.
   let fail = true
   mounted = await mountPanel((input) => { if (fail) { fail = false; throw new Error('worker down') } return sampleReport(input.range, input.includeCache) }, { get: () => new Promise((resolve) => { answer = resolve }) })
@@ -482,7 +642,7 @@ test('history empty state retains controls, source coverage and model options', 
 })
 
 
-test('source roots have distinct short labels, neutral empty state and visible warnings', async () => {
+test('source roots have distinct labels, omit undetected agents and retain visible warnings', async () => {
   const first = '/Users/neo/Library/Application Support/orca/codex-accounts/26d99d19-example/home'
   const second = '/Users/neo/Library/Application Support/orca/codex-accounts/77aa1234-example/home'
   const { get } = await mountPanel((input) => {
@@ -498,11 +658,14 @@ test('source roots have distinct short labels, neutral empty state and visible w
   const html = get('sources').innerHTML
   assert.match(html, /Codex · Orca root · 26d99d19/)
   assert.match(html, /Codex · Orca root · 77aa1234/)
-  assert.match(html, /Claude · Default · \.claude/)
-  assert.match(html, /class="src empty"/)
-  assert.match(html, /No transcripts/)
-  assert.match(html, /<details class="source-details"><summary>4 local sources · 1 warning/)
-  assert.ok(html.indexOf('class="src warning"') < html.indexOf('<details'), 'warnings are visible outside the collapsed root list')
+  assert.doesNotMatch(html, /Claude · Default · \.claude/)
+  assert.doesNotMatch(html, /class="src empty"/)
+  assert.match(html, /<details class="source-selector">/)
+  assert.match(html, /data-source-host="local"/)
+  assert.match(html, /data-source-agent="codex"/)
+  assert.doesNotMatch(html, /data-source-agent="claude"/)
+  assert.match(html, /1 machine</)
+  assert.match(html, /class="source-attention">1 warning</, 'collapsed sources retain a visible warning indicator')
   assert.match(html, /Source: orca/)
   assert.match(html, /Latest recorded usage/)
   assert.ok(html.includes(first), 'the full root path remains in the tooltip')
@@ -510,6 +673,23 @@ test('source roots have distinct short labels, neutral empty state and visible w
   assert.match(get('notice').textContent, /^Claude · Folder · backup: Folder not found$/)
 })
 
+
+test('default probes do not show absent agents, while disabled detected sources remain usable', async () => {
+  const { get } = await mountPanel((input) => {
+    const report = sampleReport(input.range, input.includeCache)
+    report.sources = [
+      { id: 'local', kind: 'local', label: 'This machine', state: 'ok', agents: ['codex'] },
+      { kind: 'folder', provider: 'claude', path: '/missing/claude', source: 'default', state: 'empty', files: 0, records: 0 },
+      { kind: 'folder', provider: 'opencode', path: '/missing/opencode', source: 'default', state: 'empty', files: 0, records: 0 },
+      { kind: 'folder', provider: 'codex', path: '/local/codex', source: 'default', state: 'off', files: 0, records: 0 },
+    ]
+    return report
+  })
+  const html = get('sources').innerHTML
+  assert.doesNotMatch(html, /data-source-agent="claude"|data-source-agent="opencode"|\/missing\//)
+  assert.match(html, /data-source-agent="codex"/)
+  assert.match(html, /data-source-path="\/local\/codex" aria-pressed="false"/)
+})
 
 test('an open filters menu stays within the resized viewport and leaves its footer reachable', async () => {
   const { get, viewport, events } = await mountPanel()
@@ -541,22 +721,18 @@ test('an open filters menu stays within the resized viewport and leaves its foot
   assert.equal(pop.hidden, true)
 })
 
-test('Breakdown takes the custom dates but not the model and cache-token options, which it hides', async () => {
-  const { calls, get, click, settle } = await mountPanel()
-  get('start-date').value = '2026-11-01'
-  get('end-date').value = '2026-11-02'
-  get('date-apply').listeners.click()
+test('clicking a provider or machine in Composition & sources toggles its filter', async () => {
+  const { calls, get, settle } = await mountPanel()
+  get('ov-providers').listeners.click({ target: { closest: () => ({ dataset: { filterProvider: 'claude' } }) } })
   await settle()
-  get('cache').listeners.change({ target: { checked: false } })
+  assert.deepEqual(calls.at(-1).input.providers, ['claude'])
+  assert.match(get('chips').innerHTML, /Claude Code/)
+  get('ov-providers').listeners.click({ target: { closest: () => ({ dataset: { filterProvider: 'claude' } }) } })
   await settle()
-  click('view', { view: 'breakdown' })
+  assert.equal(Object.hasOwn(calls.at(-1).input, 'providers'), false)
+  get('ov-hosts').listeners.click({ target: { closest: () => ({ dataset: { filterHost: 'ssh:devbox' } }) } })
   await settle()
-  await settle()
-  const request = calls.find((c) => c.name === 'usage.breakdown')
-  assert.deepEqual(request.input, { range: 'custom', startDate: '2026-11-01', endDate: '2026-11-02' })
-  assert.equal(get('sec-models').hidden, true)
-  assert.doesNotMatch(get('chips').innerHTML, /No cache tokens/)
-  assert.match(get('chips').innerHTML, /2026-11-01/)
+  assert.deepEqual(calls.at(-1).input.hosts, ['ssh:devbox'])
 })
 
 test('a folder pill is a toggle: clicking it asks the worker to turn the folder off or on, then reloads', async () => {
@@ -579,5 +755,51 @@ test('a folder pill is a toggle: clicking it asks the worker to turn the folder 
   assert.equal(calls.at(-1).name, 'usage.report', 'the report reloads after the toggle')
   assert.match(get('sources').innerHTML, /class="src off"[^>]*aria-pressed="false"/)
   assert.match(get('sources').innerHTML, /turned off/)
-  assert.match(get('sources').innerHTML, /1 local source · 1 off/)
+  assert.match(get('sources').innerHTML, /1 folder · 1 off/)
+})
+
+test('combined daily chart legend toggles tokens or cost and retains at least one series', async () => {
+  const { get, click, calls } = await mountPanel()
+  const toggle = (trendVisible) => get('daily-toggles').listeners.click({ target: { closest: () => ({ dataset: { trendVisible } }) } })
+  assert.match(get('daily-toggles').innerHTML, /class="metric-switch"/)
+  assert.match(get('daily-toggles').innerHTML, /metric-area-icon/)
+  assert.match(get('daily-toggles').innerHTML, /metric-curve-icon/)
+  assert.doesNotMatch(get('daily-legend').innerHTML, /data-trend-visible=/)
+  toggle('cost')
+  assert.doesNotMatch(get('daily').innerHTML, /class="cost-line"/)
+  assert.match(get('daily').innerHTML, /class="token-area"/)
+  toggle('tokens')
+  assert.match(get('daily').innerHTML, /class="token-area"/, 'the final visible metric cannot be hidden')
+  toggle('cost')
+  toggle('tokens')
+  assert.doesNotMatch(get('daily').innerHTML, /class="token-area"/)
+  assert.match(get('daily').innerHTML, /class="cost-line"/)
+  click('trend-mode', { trendMode: 'calendar' })
+  assert.equal(get('ranking-list-wrap').writes, 1)
+  const draws = get('daily').writes
+  click('bd-mode', { mode: 'project' })
+  assert.equal(get('daily').writes, draws)
+  assert.equal(get('donut').writes, 1)
+  assert.equal(get('global-primary').writes, 1)
+  assert.equal(calls.length, 1)
+})
+
+test('source hierarchy keeps agents inside their machine rather than alongside machines', async () => {
+  const { get } = await mountPanel((input) => {
+    const report = sampleReport(input.range, input.includeCache)
+    report.sources = [
+      { id: 'local', kind: 'local', label: 'This machine', state: 'ok', agents: ['codex'] },
+      { kind: 'folder', host: 'local', provider: 'codex', path: '/local/codex', state: 'ok' },
+      { id: 'ssh:devbox', kind: 'ssh', label: 'devbox', state: 'ok', agents: ['claude', 'opencode'] },
+    ]
+    return report
+  })
+  const html = get('sources').innerHTML
+  const [local, remote] = html.split('data-source-host="local"')[1].split('data-source-host="ssh:devbox"')
+  assert.match(local, /data-source-agent="codex"/)
+  assert.doesNotMatch(local, /data-source-agent="claude"|data-source-agent="opencode"/)
+  assert.match(remote, /data-source-agent="claude"/)
+  assert.match(remote, /data-source-agent="opencode"/)
+  assert.doesNotMatch(remote, /data-source-path="\/local\/codex"/)
+  assert.match(html, /2 machines</)
 })

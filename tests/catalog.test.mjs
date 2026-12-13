@@ -8,6 +8,16 @@ import { DEFAULT_CATALOG } from '../src/core/pricing.mjs';
 
 const { buildCatalog, resolveModel, requestCost } = catalog;
 
+test('bandOf picks the largest band strictly below the prompt size', () => {
+  assert.equal(bands.bandOf(0), 0);
+  assert.equal(bands.bandOf(99_999), 0);
+  assert.equal(bands.bandOf(100_000), 0);
+  assert.equal(bands.bandOf(100_001), 100_000);
+  assert.equal(bands.bandOf(272_000), 256_000);
+  assert.equal(bands.bandOf(272_001), 272_000);
+  assert.equal(bands.bandOf(5_000_000), 1_000_000);
+});
+
 test('the bundled catalog builds with no problems, one entry per bundled id, sorted', () => {
   const built = buildCatalog(BUNDLED);
   assert.deepEqual(built.problems, []);

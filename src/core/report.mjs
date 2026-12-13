@@ -2,13 +2,30 @@
 // built-in or Orca imports. Days and hours bucket in local time. Records with a bad timestamp or
 // a day after `now` belong to no window, so they are skipped. Each record is visited twice, once
 // to normalize and once to aggregate.
-import { ratesFor } from './catalog.mjs';
+import { entryCost, ratesFor, resolveModel } from './catalog.mjs';
 import { DEFAULT_CATALOG, tableCosts } from './pricing.mjs';
 import { dayKey, selectRecords } from './filters.mjs';
 import { normalizeQuery } from './query.mjs';
 
 const CALENDAR_DAYS = 182;
 const TOP_PROJECTS = 8;
+
+// The status bar needs only today's requests. Skip pricing old rows, grouping and chart data.
+export function todayUsage(table, now, catalog = DEFAULT_CATALOG) {
+  const start = new Date(now).setHours(0, 0, 0, 0);
+  const end = new Date(now).setHours(24, 0, 0, 0);
+  const entries = new Map();
+  const today = blank();
+  for (let i = 0; i < table.length; i++) {
+    if (!(table.ms[i] >= start && table.ms[i] < end)) continue;
+    const model = table.model[i];
+    const entry = getOrSet(entries, model, () => resolveModel(table.names[model], catalog));
+    const { input, output, cacheRead, cacheWrite, cacheWrite1h } = table;
+    const cost = entry ? entryCost(entry, input[i], output[i], cacheRead[i], cacheWrite[i], cacheWrite1h[i]) : null;
+    addTokens(today, input[i], output[i], cacheRead[i], cacheWrite[i], cost, true);
+  }
+  return { ...tokenFields(today), costUsd: costOf(today) };
+}
 
 // The query is { range, startDate?, endDate?, models?, includeCache? } (query.mjs). Without cache tokens,
 // every total, share and chart counts input and output only; the cache fields still report what was used.
@@ -27,6 +44,7 @@ export function buildReport(records, { now = new Date(), providers, hosts, scope
   const totals = { ...blank(), savingsUsd: 0 };
   const sessionsByProvider = new Map();
   const sessionsByModel = new Map();
+  const sessionsByProject = new Map();
   const sessionsByHost = new Map();
   const tokensByModel = new Map();
   const punchCard = new Array(168).fill(0);
@@ -67,6 +85,7 @@ export function buildReport(records, { now = new Date(), providers, hosts, scope
     totals.savingsUsd += price ? (cacheRead * (price.input - price.cacheRead)) / 1e6 : 0;
     getOrSet(sessionsByProvider, provider, newSet).add(sessionId);
     getOrSet(getOrSet(sessionsByModel, model, newMap), provider, newSet).add(sessionId);
+    getOrSet(getOrSet(sessionsByProject, projectCol[i], newMap), provider, newSet).add(sessionId);
     getOrSet(getOrSet(sessionsByHost, host, newMap), provider, newSet).add(sessionId);
     const tokensByProvider = getOrSet(tokensByModel, model, newMap);
     const providerName = nameOf(provider);
@@ -99,7 +118,8 @@ export function buildReport(records, { now = new Date(), providers, hosts, scope
 
   const calendar = [];
   for (let day = today - CALENDAR_DAYS + 1; day <= today; day++) {
-    calendar.push({ day: dayKey(day), total: dayOf(day).total });
+    const b = dayOf(day);
+    calendar.push({ day: dayKey(day), total: b.total, costUsd: b.pricedTurns + b.unpricedTurns === 0 ? 0 : costOf(b), hasUnpriced: b.unpricedTurns > 0 });
   }
 
   // Streak runs over every day with usage. The current run must reach today, or yesterday
@@ -195,7 +215,13 @@ export function buildReport(records, { now = new Date(), providers, hosts, scope
       }))
       .sort(byTotal),
     byProject: [...projects]
-      .map(([project, b]) => ({ project: nameOf(project), ...tokenFields(b), share: share(b.total) }))
+      .map(([project, b]) => ({
+        project: nameOf(project),
+        ...tokenFields(b),
+        costUsd: costOf(b),
+        share: share(b.total),
+        sessions: countSessions(sessionsByProject.get(project)),
+      }))
       .sort(byTotal)
       .slice(0, TOP_PROJECTS),
     byProvider: [...providerBuckets]

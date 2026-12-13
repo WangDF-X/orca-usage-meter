@@ -170,7 +170,7 @@ test('with a pool, the thread gets the path and size and its state and offset co
   assert.equal(result.consumer, null);
   assert.deepEqual(result.state, { text: 'from-thread' });
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].spec, { mode: 'records', kind: 'claude', ctx: CTX, compressed: false, markers: ['"usage"'], path: P, size: 15 });
+  assert.deepEqual(sent[0].spec, { kind: 'claude', ctx: CTX, compressed: false, markers: ['"usage"'], path: P, size: 15 });
 });
 
 test('a pool that rejects makes the read fall back to parsing inline', async () => {

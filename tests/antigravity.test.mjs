@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createScanner } from '../src/node/scan.mjs';
+import { buildCatalog } from '../src/core/catalog.mjs';
+import { buildReport } from '../src/core/report.mjs';
 import { createSessionIndex, sessionKey } from '../src/core/sessions.mjs';
 import { createSessionDetails } from '../src/node/session-details.mjs';
 
 const sqlite = await import('node:sqlite').catch(() => null);
 
-test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a changed conversation', { skip: !sqlite }, async (t) => {
+async function conversation(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-agy-'));
   const dir = path.join(home, '.gemini', 'antigravity-cli', 'conversations');
   await fs.mkdir(dir, { recursive: true });
@@ -26,6 +28,12 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
     CREATE TABLE trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB);
     CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
   `);
+  const scanner = createScanner({ home, env: process.platform === 'win32' ? { USERPROFILE: home } : {}, threads: 0 });
+  return { home, dir, id, file, db, scanner };
+}
+
+test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a changed conversation', { skip: !sqlite }, async (t) => {
+  const { home, dir, id, file, db, scanner } = await conversation(t);
   const first = new Date(2026, 9, 1, 10).getTime();
   const next = new Date(2026, 9, 2, 11).getTime();
   const stamp = (ms) => wire([1, ms / 1000]);
@@ -42,7 +50,6 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
   insert.run(1, generation(usage('one'), { at: first }));
   insert.run(2, generation(usage('bad', 99), { at: first }));
 
-  const scanner = createScanner({ home, env: process.platform === 'win32' ? { USERPROFILE: home } : {}, threads: 0 });
   const firstScan = await scanner.scan();
   assert.equal(firstScan.records.length, 1);
   assert.match(firstScan.folders.find(({ kind }) => kind === 'antigravity').message, /1 unsupported usage record/);
@@ -97,6 +104,53 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
   scanner.setExtraRoots({ disabled: [dir] });
   const disabled = await scanner.scan();
   assert.equal(disabled.records.length, 0);
+});
+
+test('Antigravity groups by raw ID across shared and changing display names, including pricing and context', { skip: !sqlite }, async (t) => {
+  const { id, db, scanner } = await conversation(t);
+  const now = new Date(2026, 9, 3, 12);
+  const insert = db.prepare('INSERT INTO gen_metadata VALUES (?, ?)');
+  const add = (idx, input, raw, display) => insert.run(idx, wire([1, wire(
+    [4, wire([2, input], [11, `response-${idx}`])],
+    [9, wire([4, wire([1, now.getTime() / 1000])])],
+    ...(raw == null ? [] : [[19, raw]]),
+    [21, display],
+  )]));
+  const label = 'Gemini 4 Neon (Medium)';
+  add(1, 10, 'gemini-4-neon', label);
+  add(2, 20, 'gemini-4-neon', 'Another Label');
+  add(3, 40, 'ag/gemini-4-neon', '');
+  add(4, 50, null, 'Legacy Model (Low)');
+  add(5, 60, 'invalid id', 'Legacy Model (High)');
+  add(6, 70, '', '');
+  add(7, 80, 'ag/Neon:preview', label);
+  add(8, 1_000_000, 'google/gemini-4-neon-es', label);
+
+  const { records, sources } = await scanner.scan();
+  const catalog = buildCatalog([], null, { models: {
+    'google/gemini-4-neon-es': { input: 2, output: 3, cacheRead: 1, contextWindow: 1_500_000 },
+  } });
+  const report = buildReport(records, { now, catalog });
+  const expected = {
+    'gemini-4-neon': 30, 'ag/gemini-4-neon': 40, 'google/gemini-4-neon-es': 1_000_000,
+    'legacy-model': 110, antigravity: 70, 'ag/Neon:preview': 80,
+  };
+  const totals = (rows) => Object.fromEntries(rows.map(({ model, total }) => [model, total]));
+  assert.deepEqual(totals(report.byModel), expected);
+  assert.deepEqual(totals(report.byDayModel), expected);
+  assert.deepEqual(report.models, Object.keys(expected).sort());
+  assert.equal(report.totals.costUsd, 2);
+  const filtered = buildReport(records, { now, catalog, models: ['gemini-4-neon'] });
+  assert.equal(filtered.totals.total, 30);
+  assert.equal(filtered.byModel[0].costUsd, null);
+
+  const index = createSessionIndex();
+  index.update(sources.map(({ table }) => table));
+  const summary = index.summarize(sessionKey('antigravity', 'local', id), catalog);
+  assert.deepEqual(totals(summary.byModel), expected);
+  const files = new Map(sources.map((source) => [source.table, source]));
+  const context = await createSessionDetails().context(summary, index.parts(summary.key), files, catalog);
+  assert.equal(context.latest.limit, 1_500_000);
 });
 
 function varint(value) {

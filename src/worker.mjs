@@ -6,15 +6,11 @@ import { join } from 'node:path';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import { compact } from './core/format.mjs';
-import { buildReport } from './core/report.mjs';
-import { normalizeQuery, parseDateDay } from './core/query.mjs';
+import { buildReport, todayUsage } from './core/report.mjs';
+import { normalizeQuery } from './core/query.mjs';
 import { createRecordStore } from './core/record-store.mjs';
 import { createSessionIndex, searchSessionChoices, sessionKey } from './core/sessions.mjs';
 import { asTable, distinctNames } from './core/table.mjs';
-import { analyzeBreakdown } from './core/breakdown/analyze.mjs';
-import { buildExplainPrompt } from './core/breakdown/explain.mjs';
-import { providerLabel } from './core/provider-names.mjs';
-import { createDigestScanner } from './node/digest-scan.mjs';
 import { zstdAvailable } from './node/zstd.mjs';
 import { cacheDir, homeDir, pathFor } from './node/paths.mjs';
 import { createPriceBook } from './node/price-book.mjs';
@@ -30,12 +26,9 @@ const POLL_MS = 60_000;
 const SSH_WAIT_MS = 1_500;
 const WORKSPACE_TTL_MS = 30_000;
 const STATUS_ID = 'today';
-// Breakdown waits this long for the digest scan, then answers { loading } and posts usage.changed later.
-const BREAKDOWN_WAIT_MS = 10_000;
 // A full GC follows SETTLE_MS after a pass this long.
 const HEAVY_MS = 1_000;
 const SETTLE_MS = 3_000;
-const VIEWS_KEPT = 8;
 
 // activate, replaceWorker and deactivate run one at a time, so a new worker always starts after
 // the previous one has stopped.
@@ -97,8 +90,6 @@ export function startWorker(orca, scanner, {
     fetch: globalThis.fetch,
     log: (message) => orca.log(`Usage Meter: ${message}`),
   }),
-  makeDigestScanner = () => createDigestScanner({ cacheDir: sshCacheDir ? join(sshCacheDir, 'digests-v1') : null, home, platform, sharedPool: scanner.pool?.() ?? null }),
-  breakdownWaitMs = BREAKDOWN_WAIT_MS,
 } = {}) {
   const paths = pathFor(platform);
   let cache = { records: null, day: null, reports: new Map() };
@@ -121,12 +112,7 @@ export function startWorker(orca, scanner, {
   let pending = null;
   const inFlight = new Set();
 
-  let lastExtra = { claude: [], codex: [], disabled: [] };
-  let digestScanner = null;
-  let digestJob = null;
-  let lastDigests = null;
-  let digestWaiting = false;
-  const views = new Map(); // filter key -> latest BreakdownView, for Explain
+  let pollScan = null;
   let gcTimer = null;
 
   // Handler scans are tracked so stop() can wait for them before it flushes the cache.
@@ -142,125 +128,9 @@ export function startWorker(orca, scanner, {
   orca.panels.handle('usage.refresh', (input) => track(async () => answer(parseReportInput(input, now()), { force: true })));
   orca.panels.handle('usage.sessions', (input) => track(async () => selectedSessions(parseSessionsInput(input))));
 
-  // Sync is not tracked: it may wait on the network, and stop() must not. Its own scan is tracked.
-  orca.panels.handle('usage.breakdown', (input) => track(async () => breakdown(parseBreakdownInput(input, now()))));
-  orca.panels.handle('usage.explain', (input) => track(async () => explain(parseExplainInput(input, now()))));
   orca.panels.handle('sources.toggle', (input) => track(async () => toggleSource(parseToggleInput(input))));
 
-  // The digest scan runs only from here, never from the poll or the agent rescan.
-  async function breakdown(options, { waitMs = breakdownWaitMs } = {}) {
-    const [gathered, scope, catalog, prices] = await Promise.all([
-      gather({ force: false, detach: false }),
-      scopeFor(options.scope),
-      priceBook.catalog(),
-      priceBook.status(),
-    ]);
-    const since = sinceFor(options);
-    const scan = await digestsWithin(waitMs, since, sessionsSince(gathered.records, since));
-    if (!scan) return { loading: digestScanner.progress() };
-    const view = analyzeBreakdown({
-      records: gathered.records,
-      digests: scan.digests,
-      files: scan.files,
-      catalog,
-      range: options.range,
-      startDate: options.startDate,
-      endDate: options.endDate,
-      now: now(),
-      providers: options.providers,
-      hosts: options.hosts,
-      scope: scope.scope,
-      path: options.path,
-      prices: { version: prices.version, asOf: prices.asOf, overlay: Boolean(prices.overlay) },
-    });
-    const key = viewKey(options);
-    views.delete(key);
-    views.set(key, view);
-    if (views.size > VIEWS_KEPT) views.delete(views.keys().next().value);
-    return scope.scopeError ? { ...view, scopeError: scope.scopeError } : view;
-  }
-
-  async function explain(options) {
-    const catalog = await priceBook.catalog();
-    let view = views.get(viewKey(options));
-    if (!view || view.prices?.version !== catalog.version) view = await breakdown(options, { waitMs: 600_000 });
-    const finding = view?.findings?.find((f) => f.id === options.findingId);
-    if (!finding) throw invalidParams('unknown findingId');
-    return { ...buildExplainPrompt(finding, { harnessLabel: providerLabel(finding.harness, 'this agent'), platform }), estUsd: null };
-  }
-
-  // The range's first local day less a day of margin for time zones and clock skew. 0 for 'all'.
-  function sinceFor({ range, startDate }) {
-    if (range === 'custom') {
-      const start = new Date(parseDateDay(startDate) * 86_400_000);
-      return new Date(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()).getTime() - 86_400_000;
-    }
-    const days = { '1d': 1, '7d': 7, '30d': 30, '90d': 90 }[range];
-    return days ? now().getTime() - (days + 1) * 86_400_000 : 0;
-  }
-
-  // Sessions with a turn at or after `since`: their files are digested even when their mtime is older
-  // (a restored transcript), so Breakdown covers what Usage counts. Kept per records and cutoff.
-  let sessionsMemo = { records: null, since: -1, ids: null };
-  function sessionsSince(records, since) {
-    if (since <= 0) return null;
-    if (sessionsMemo.records === records && sessionsMemo.since === since) return sessionsMemo.ids;
-    const table = asTable(records);
-    const hit = new Uint8Array(table.names.length);
-    for (let i = 0; i < table.length; i++) if (table.ms[i] >= since) hit[table.sessionId[i]] = 1;
-    const ids = new Set();
-    for (let n = 0; n < hit.length; n++) if (hit[n]) ids.add(table.names[n]);
-    sessionsMemo = { records, since, ids };
-    return ids;
-  }
-
-  function viewKey(options) {
-    return JSON.stringify([options.range, options.startDate ?? null, options.endDate ?? null, options.providers ?? null, options.hosts ?? null, options.scope ?? null]);
-  }
-
-  // null means still running: the caller answers { loading } and usage.changed follows.
-  function digestsWithin(waitMs, since = 0, sessions = null) {
-    digestScanner ??= makeDigestScanner();
-    const folders = JSON.stringify([lastExtra.claude ?? [], lastExtra.codex ?? [], lastExtra.disabled ?? []]);
-    if (!digestJob || digestJob.since > since || digestJob.folders !== folders) {
-      const job = digestScanner
-        .scan({ extra: lastExtra, since, sessions })
-        .then(
-          (result) => (lastDigests = result),
-          (error) => {
-            orca.log(`Usage Meter: breakdown scan failed: ${shortMessage(error)}`);
-            return lastDigests ?? { digests: [], files: [] };
-          },
-        )
-        .finally(() => {
-          if (digestJob === job) digestJob = null;
-          if (digestWaiting) {
-            digestWaiting = false;
-            notify('usage.changed', { generatedAt: now().toISOString() });
-          }
-        });
-      const started = Date.now();
-      job.then(() => {
-        if (Date.now() - started >= HEAVY_MS) settleSoon();
-      });
-      job.since = since;
-      job.folders = folders;
-      digestJob = job;
-    }
-    const job = digestJob;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        digestWaiting = true;
-        resolve(null);
-      }, waitMs);
-      timer.unref?.();
-      job.then((result) => {
-        clearTimeout(timer);
-        resolve(result);
-      });
-    });
-  }
-
+  // Sync may wait on the network. Only its scan needs to finish before stop().
   orca.panels.handle('prices.status', () => track(async () => priceBook.status()));
   orca.panels.handle('prices.sync', () => syncPrices());
   orca.panels.handle('prices.apply', (input) => track(async () => {
@@ -285,7 +155,7 @@ export function startWorker(orca, scanner, {
 
   async function changePrices(change) {
     const result = await change();
-    notify('usage.changed', { generatedAt: now().toISOString() });
+    notify('usage.changed', { generatedAt: now().toISOString(), pricesChanged: true });
     await poll();
     return result;
   }
@@ -312,31 +182,44 @@ export function startWorker(orca, scanner, {
     return { ...report, sources: gathered.statuses, ...(scope.scopeError ? { scopeError: scope.scopeError } : {}) };
   }
 
-  async function selectedSessions({ query, offset, selected }) {
-    if (sessionFiles === null) await gather({ force: false, detach: false });
+  async function selectedSessions({ query, offset, selected, refresh }) {
+    // Reuse the startup scan without waiting for the status bar or a global report.
+    if (refresh) await gather({ force: true, detach: false });
+    else if (sessionFiles === null) await (pollScan ?? gather({ force: false, detach: false }));
+    if (query === undefined && !selected) return { selected: null };
     const localFiles = sessionFiles;
-    const refresh = query === '' && offset === 0;
-    const nowMs = now().getTime();
-    if (refresh || nativeTitles?.files !== localFiles || nowMs - nativeTitles.at >= 10_000) {
-      nativeTitles = { files: localFiles, at: nowMs, titles: sessionDetails.titles(localFiles, sessionFolders) };
-    }
-    const [annotations, catalog, titles] = await Promise.all([openSessionTitles(refresh), selected ? priceBook.catalog() : null, nativeTitles.titles]);
+    const folders = sessionFolders;
+    const listing = query !== undefined;
+    const reload = refresh || (query === '' && offset === 0);
+    const annotations = openSessionTitles(reload);
+    const catalog = selected ? await priceBook.catalog() : null;
     sessionIndex ??= createSessionIndex();
     const tables = localFiles.map(({ table }) => table);
     for (const entry of sources.values()) for (const { table } of entry.files) tables.push(table);
     sessionIndex.update(tables);
     const summary = selected ? sessionIndex.summarize(selected, catalog) : null;
-    const recent = query === undefined ? [] : sessionIndex.recent().map((meta) => ({ ...meta, title: titles.get(meta.key) }));
     const parts = summary ? sessionIndex.parts(selected) : [];
-    const files = summary ? new Map(localFiles.map((file) => [file.table, file])) : null;
-    const [performance, context, byModel] = summary ? await Promise.all([
-      sessionDetails.performance(summary, parts, files),
-      sessionDetails.context(summary, parts, files, catalog),
-      sessionDetails.models(summary, parts, files, catalog),
-    ]) : [];
+    const tablesInSession = new Set(parts.map(({ table }) => table));
+    const selectedFiles = summary ? localFiles.filter(({ table }) => tablesInSession.has(table)) : [];
+    const files = new Map(selectedFiles.map((file) => [file.table, file]));
+    const at = now().getTime();
+    const reuseTitles = !reload && nativeTitles?.files === localFiles && at - nativeTitles.at < 10_000;
+    if (listing && !reuseTitles) {
+      nativeTitles = { files: localFiles, at, titles: sessionDetails.titles(localFiles, folders) };
+    }
+    // Restoring a selection must not open every unrelated Claude transcript for its title.
+    const labels = listing || reuseTitles ? nativeTitles.titles
+      : summary?.host === 'local' ? sessionDetails.titles(selectedFiles, summary.provider === 'codex' ? folders : [], { selectedId: summary.id }) : new Map();
+    const recent = listing ? sessionIndex.recent() : null;
+    const [open, titles, performance, context, byModel] = await Promise.all([
+      annotations, labels,
+      summary && sessionDetails.performance(summary, parts, files),
+      summary && sessionDetails.context(summary, parts, files, catalog),
+      summary && sessionDetails.models(summary, parts, files, catalog),
+    ]);
     return {
-      ...(query === undefined ? {} : searchSessionChoices(recent, annotations, query, offset)),
-      selected: summary ? { ...summary, ...(byModel ? { byModel } : {}), title: titles.get(summary.key) || annotations.get(summary.key)?.title || '', performance, context } : null,
+      ...(listing ? searchSessionChoices(recent, open, query, offset, titles) : {}),
+      selected: summary ? { ...summary, ...(byModel ? { byModel } : {}), title: titles.get(summary.key) || open.get(summary.key)?.title || '', performance, context } : null,
     };
   }
 
@@ -546,8 +429,7 @@ export function startWorker(orca, scanner, {
   // status bar poll (detach) never waits for SSH.
   async function gather({ force, detach, forceLocal = force }) {
     const config = await readConfig();
-    lastExtra = { claude: config.claude, codex: config.codex, disabled: config.disabled };
-    scanner.setExtraRoots(lastExtra);
+    scanner.setExtraRoots({ claude: config.claude, codex: config.codex, disabled: config.disabled });
     reconcile(config.hosts);
     const hosts = [...sources];
     const runs = hosts.map(([host, entry]) => startSsh(host, entry, { force, detached: detach }));
@@ -561,7 +443,10 @@ export function startWorker(orca, scanner, {
     }
     return {
       records: mergedRecords(local, hosts),
-      statuses: [...local.statuses, ...hosts.map(([, entry]) => entry.source.status())],
+      statuses: [...local.statuses, ...hosts.map(([, entry]) => ({
+        ...entry.source.status(),
+        agents: distinctNames(asTable(entry.records), 'provider').filter(Boolean),
+      }))],
       localChanged: local.changed,
     };
   }
@@ -582,6 +467,12 @@ export function startWorker(orca, scanner, {
       state: 'ok',
       files: result.files,
       records: result.records.length,
+      agents: [...new Set([
+        ...(result.folders ?? [])
+          .filter((folder) => ['ok', 'off'].includes(folder.state) || folder.files > 0 || folder.records > 0 || folder.latestRecordAt)
+          .map((folder) => folder.kind),
+        ...distinctNames(asTable(result.records), 'provider'),
+      ].filter(Boolean))],
       ...stamp,
     };
     const notes = [];
@@ -597,6 +488,7 @@ export function startWorker(orca, scanner, {
     const folders = (result.folders ?? []).map((folder) => ({
       id: `folder:${folder.path}`,
       kind: 'folder',
+      host: 'local',
       label: folder.path,
       path: folder.path,
       provider: folder.kind,
@@ -638,17 +530,25 @@ export function startWorker(orca, scanner, {
 
   async function poll({ forceLocal = false } = {}) {
     try {
-      const gathered = await gather({ force: false, detach: true, forceLocal });
+      pollScan = gather({ force: false, detach: true, forceLocal });
+      const gathered = await pollScan;
       // A new local day moves Today and every range, so the panel redraws even with no new usage.
       const at = now();
       const day = localDayKey(at);
       if (gathered.localChanged || day !== lastPollDay) notify('usage.changed', { generatedAt: at.toISOString() });
       lastPollDay = day;
       if (!statusBar) return;
-      const report = reportFor(gathered.records, { range: '7d', catalog: await priceBook.catalog() });
-      await orca.host.call('statusBar.update', { id: STATUS_ID, ...statusText(report) });
+      const catalog = await priceBook.catalog();
+      if (cache.records !== gathered.records || cache.day !== day) cache = { records: gathered.records, day, reports: new Map() };
+      if (cache.statusVersion !== catalog.version || !cache.status) {
+        cache.status = statusText({ today: todayUsage(gathered.records, at, catalog) });
+        cache.statusVersion = catalog.version;
+      }
+      await orca.host.call('statusBar.update', { id: STATUS_ID, ...cache.status });
     } catch (error) {
       orca.log(`Usage Meter: ${error?.message ?? error}`);
+    } finally {
+      pollScan = null;
     }
   }
 
@@ -731,9 +631,6 @@ export function startWorker(orca, scanner, {
       for (const [host, entry] of [...sources]) closeSource(host, entry.source);
       sources.clear();
       await Promise.allSettled([...closing]);
-      // The digest scanner may share the records scanner's threads, so it finishes first.
-      await digestJob;
-      await Promise.resolve(digestScanner?.close?.()).catch(() => {});
       await Promise.resolve(scanner.close?.()).catch(() => {});
     },
   };
@@ -835,13 +732,14 @@ function parseToggleInput(input) {
 function parseSessionsInput(input) {
   const body = input === undefined ? {} : input;
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw invalidParams('usage.sessions input must be an object');
-  const { query, offset = 0, selected } = body;
+  const { query, offset = 0, selected, refresh = false } = body;
+  if (typeof refresh !== 'boolean') throw invalidParams('refresh must be a boolean');
   if (query !== undefined && (typeof query !== 'string' || query.length > 300)) throw invalidParams('query must be a string of at most 300 characters');
   if (!Number.isSafeInteger(offset) || offset < 0) throw invalidParams('offset must be a non-negative integer');
   if (selected !== undefined && (typeof selected !== 'string' || !selected || selected.length > 1500)) {
     throw invalidParams('selected must be a non-empty session key of at most 1500 characters');
   }
-  return { query, offset, selected };
+  return { query, offset, selected, refresh };
 }
 
 function parsePricesInput(input) {
@@ -853,22 +751,6 @@ function parsePricesInput(input) {
     throw invalidParams('keys must be an array of strings');
   }
   return { diffId: input.diffId, keys: input.keys };
-}
-
-function parseBreakdownInput(input, at = new Date()) {
-  const { path, ...rest } = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-  const out = parseReportInput(input === undefined ? undefined : rest, at);
-  if (path === undefined) return { ...out, path: [] };
-  if (!Array.isArray(path) || path.length > 8 || !path.every((key) => typeof key === 'string' && key.length <= 500)) {
-    throw invalidParams('path must be an array of at most 8 strings of at most 500 characters');
-  }
-  return { ...out, path };
-}
-
-function parseExplainInput(input, at = new Date()) {
-  const { findingId, ...rest } = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-  if (typeof findingId !== 'string' || findingId === '' || findingId.length > 200) throw invalidParams('findingId must be a non-empty string');
-  return { ...parseReportInput(rest, at), findingId };
 }
 
 function localDayKey(at) {
@@ -889,10 +771,10 @@ function shortMessage(error) {
 
 export { compact };
 
-// Status bar text and tooltip from a 7-day report: today's tokens, cost and cache hit rate.
+// Status bar text and tooltip: today's tokens, cost and cache hit rate.
 export function statusText(report) {
   const today = report?.today ?? { total: 0, costUsd: 0 };
-  const last = report?.daily?.[report.daily.length - 1];
+  const last = report?.daily?.[report.daily.length - 1] ?? today;
   const read = last?.cacheRead ?? 0;
   const denom = read + (last?.input ?? 0) + (last?.cacheWrite ?? 0);
   const hit = denom > 0 ? `${Math.min(99.9, Math.round((read / denom) * 1000) / 10).toFixed(1)}% cache hits` : 'no cache use yet';

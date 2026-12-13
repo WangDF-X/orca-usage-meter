@@ -1,10 +1,8 @@
 import fs from 'node:fs/promises';
-import { createClaudeEvents } from '../core/breakdown/claude-events.mjs';
-import { createCodexEvents } from '../core/breakdown/codex-events.mjs';
-import { apportion, createFold } from '../core/breakdown/fold.mjs';
+import { createClaudeEvents, createCodexEvents } from '../core/context-events.mjs';
 import { catalogContextWindow, resolveModelContextWindow } from '../core/model-context.mjs';
 import { parseJson } from '../core/records.mjs';
-import { createContextTimeline } from '../core/session-context.mjs';
+import { apportion, createContextComposition, createContextTimeline } from '../core/session-context.mjs';
 import { modelKey } from './opencode-db.mjs';
 import { readTranscript } from './transcript-files.mjs';
 
@@ -15,9 +13,9 @@ const MARKERS = {
 
 export async function readTranscriptContext(path, provider, id, { catalog = null } = {}) {
   const timeline = createContextTimeline();
-  const fold = createFold({ harness: provider }, null, { contextOnly: true });
+  const history = createContextComposition();
   const isCodex = provider === 'codex';
-  const adapter = isCodex ? createCodexEvents({ sessionId: id }) : createClaudeEvents({ sessionId: id });
+  const events = isCodex ? createCodexEvents(id) : createClaudeEvents();
   const markers = MARKERS[provider].map((value) => Buffer.from(value));
   let turnId;
   let windowSize;
@@ -57,21 +55,18 @@ export async function readTranscriptContext(path, provider, id, { catalog = null
             if ((row.sessionId && row.sessionId !== id) || row.isSidechain) continue;
             if (isClaudePrompt(row)) timeline.start(row.uuid || Symbol());
           }
-          for (const event of adapter.push(line, 0, null, row)) {
+          for (const event of events(row)) {
             if (event.t === 'reset') {
               timeline.compact();
+              history.compact();
               pendingCalls.clear();
               deferredArrivals = [];
-            }
-            if (isCodex && event.t === 'call' && event.id) {
+            } else if (event.t === 'call' && event.id) {
               pendingCalls.add(event.id);
-            }
-            if (isCodex && event.t === 'arrival' && event.callId && pendingCalls.has(event.callId)) {
-              pendingCalls.delete(event.callId);
-              deferredArrivals.push(event);
-              continue;
-            }
-            if (event.t === 'request') {
+            } else if (event.t === 'arrival') {
+              if (event.callId && pendingCalls.delete(event.callId)) deferredArrivals.push(event);
+              else history.add(event.bucket, event.chars);
+            } else if (event.t === 'request') {
               const { input, cacheRead, cacheWrite } = event.usage;
               // Codex's input_tokens is the full prompt, including cached tokens.
               const tokens = isCodex ? row.payload.info.last_token_usage.input_tokens : input + cacheRead + cacheWrite;
@@ -86,14 +81,9 @@ export async function readTranscriptContext(path, provider, id, { catalog = null
                 if (basePrompt && !basePrompt.custom) basePrompt.model ??= model;
                 latestPromptTokens = basePrompt && basePrompt.tokens < tokens && (!basePrompt.model || !model || basePrompt.model === model)
                   ? basePrompt.tokens : 0;
-                const historyTokens = tokens - latestPromptTokens;
-                const cached = Math.min(cacheRead, historyTokens);
-                event.usage = { ...event.usage, input: historyTokens - cached, cacheRead: cached, cacheWrite: 0 };
               }
-            }
-            fold.add(event);
-            if (isCodex && event.t === 'request') {
-              for (const deferred of deferredArrivals) fold.add(deferred);
+              history.request(tokens - latestPromptTokens, event.usage.output);
+              for (const deferred of deferredArrivals) history.add(deferred.bucket, deferred.chars);
               deferredArrivals = [];
               pendingCalls.clear();
             }
@@ -103,7 +93,7 @@ export async function readTranscriptContext(path, provider, id, { catalog = null
     }),
   });
   if (result.status !== 'read' || result.error) return null;
-  const composition = fold.contextComposition();
+  const composition = history.result();
   if (latestPromptTokens) composition.startup = latestPromptTokens;
   return timeline.result(composition);
 }

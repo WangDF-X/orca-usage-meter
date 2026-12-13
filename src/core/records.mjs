@@ -122,7 +122,7 @@ export function createCodexParser(ctx, state, { names } = {}) {
   };
 }
 
-// Which Codex token_count lines are usage, and their keys. The records parser and the Breakdown adapter
+// Which Codex token_count lines are usage, and their keys. The records parser and context timeline
 // share it, so both count the same events. A key identifies an event across copies of a transcript:
 // Orca account homes, migrations and resumed sessions replay the same turns under a new file name or
 // session id, but a turn keeps its turn_id (root_turn_id is shared by independent subagents, so it is
@@ -186,7 +186,7 @@ function keyRows(table) {
 }
 
 // Years before MIN_YEAR or past next year are bad data. The upper bound follows the clock (rechecked hourly).
-function yearCheck() {
+export function yearCheck() {
   const floor = Date.UTC(MIN_YEAR, 0, 1);
   let ceiling = -Infinity;
   let recheckAt = -Infinity;

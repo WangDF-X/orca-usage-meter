@@ -7,7 +7,7 @@
 //   reopen:           the same request again inside the 5 s reuse window
 //   refresh button:   usage.refresh
 //   report size:      JSON bytes sent to the panel per range
-//   breakdown:        usage.breakdown cold (no digests), warm, and after a restart (digests from disk)
+//   session:          restore the most recent session after a worker restart
 //   peak RSS:         the most memory the process (threads included) used during the run
 // Usage: node scripts/bench-worker.mjs [runs] [--codex <extra Codex folder>]
 import fsp from 'node:fs/promises';
@@ -34,7 +34,7 @@ function boot() {
     log() {},
   };
   const scanner = createScanner({ home: os.homedir(), cacheFile, now: clock });
-  const worker = startWorker(orca, scanner, { pollMs: 3_600_000, sshCacheDir: dir, priceDir: dir, breakdownWaitMs: 3_600_000 });
+  const worker = startWorker(orca, scanner, { pollMs: 3_600_000, sshCacheDir: dir, priceDir: dir });
   return { worker, scanner, call: (name, input) => handlers.get(name)(input, {}) };
 }
 
@@ -91,29 +91,22 @@ try {
     const r = await w.call('usage.report', { range });
     sizes.push(`${range} ${(JSON.stringify(r).length / 1024).toFixed(1)} KB`);
   }
+  const [pickerMs, picker] = await time(() => w.call('usage.sessions', { query: '' }));
+  row('session picker', pickerMs, 'first page with titles');
   await w.worker.stop();
-
-  w = boot();
-  await w.call('usage.report', { range: '7d' });
-  const [bdCold, bd] = await time(() => w.call('usage.breakdown', { range: '30d' }));
-  row('breakdown (cold, no digests)', bdCold, `$${bd.totals.analysedUsd.toFixed(2)} of $${bd.totals.usageUsd.toFixed(2)} analysed in 30d`);
-  const warm = [];
-  for (let i = 0; i < RUNS; i++) {
-    offset += 6_000;
-    warm.push((await time(() => w.call('usage.breakdown', { range: '30d' })))[0]);
+  const selected = picker.choices[0]?.key;
+  if (selected) {
+    w = boot();
+    const [restore] = await time(() => w.call('usage.sessions', { selected }));
+    row('session (worker restart)', restore, 'including context and timing');
+    const [repeat] = await time(() => w.call('usage.sessions', { selected }));
+    row('session (warm)', repeat);
+    await w.worker.stop();
   }
-  row('breakdown (warm)', median(warm), 'stat only + analyze');
-  const bdSize = (JSON.stringify(bd).length / 1024).toFixed(1);
-  await w.worker.stop();
-  w = boot();
-  await w.call('usage.report', { range: '7d' });
-  const [bdRestart] = await time(() => w.call('usage.breakdown', { range: '30d' }));
-  row('breakdown (worker restart)', bdRestart, 'digests read back from disk');
-  await w.worker.stop();
 
   console.log(`machine: ${os.cpus()[0]?.model ?? 'cpu'} ×${os.cpus().length}, load ${os.loadavg()[0].toFixed(1)}, node ${process.version}`);
   console.log(rows.join('\n'));
-  console.log(`report size: ${sizes.join(' · ')} (limit 1 MiB) · breakdown 30d ${bdSize} KB`);
+  console.log(`report size: ${sizes.join(' · ')} (limit 1 MiB)`);
   console.log(`peak RSS: ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
 } finally {
   await fsp.rm(dir, { recursive: true, force: true });

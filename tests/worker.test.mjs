@@ -9,7 +9,8 @@ import activate, { compact, deactivate, startWorker } from '../src/worker.mjs';
 import { buildReport } from '../src/core/report.mjs';
 import { asTable } from '../src/core/table.mjs';
 import { sessionKey } from '../src/core/sessions.mjs';
-import { estimateCostUsd } from '../src/core/pricing.mjs';
+import { DEFAULT_CATALOG, estimateCostUsd } from '../src/core/pricing.mjs';
+import { buildCatalog } from '../src/core/catalog.mjs';
 import { cacheDir } from '../src/node/paths.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -106,6 +107,50 @@ test('session picker uses source rows before global deduplication and labels exa
   assert.equal((await sessions({ selected: 'missing' })).selected, null);
   assert.equal(scanner.calls.scan, 1, 'typing or choosing does not start another disk scan');
   await assert.rejects(sessions({ offset: -1 }), { code: 'invalid_params' });
+});
+
+test('restoring a session shares the startup scan, and a forced refresh reads new turns without a global report', async (t) => {
+  const mock = mockOrca();
+  const { build, options } = recordingBuild();
+  const scanner = fakeScanner((n) => result(Array.from({ length: n }, () => usageRecord())));
+  const worker = startWorker(mock.orca, scanner, { now: NOON, build });
+  t.after(() => worker.stop());
+  const sessions = mock.handlers.get('usage.sessions');
+  const selected = sessionKey('claude', 'local', 's1');
+  const [restored] = await Promise.all([sessions({ selected }), worker.ready]);
+  assert.equal(restored.selected.total, 150);
+  assert.equal(mock.statusUpdates()[0].text, '150 today');
+  assert.equal((await sessions({ selected, refresh: true })).selected.total, 300);
+  assert.equal((await sessions({ selected })).selected.total, 300);
+  assert.deepEqual(scanner.calls.order, ['scan', 'scan:force']);
+  assert.equal(options.length, 0);
+  await assert.rejects(sessions({ selected, refresh: 'true' }), { code: 'invalid_params' });
+});
+
+test('a price change reprices cached sessions, reports and the status bar with unchanged records', async (t) => {
+  const mock = mockOrca();
+  const current = result([usageRecord({ input: 1_000_000, output: 0 })]);
+  const selected = sessionKey('claude', 'local', 's1');
+  let catalog = buildCatalog([], null, { v: 1, models: {
+    'claude-sonnet-4-5': { provider: 'anthropic', input: 8, output: 15, cacheRead: 1, cacheWrite: { default: 10 } },
+  } });
+  const priceBook = {
+    catalog: async () => catalog,
+    reset: async () => { catalog = DEFAULT_CATALOG; return { ok: true, version: catalog.version }; },
+  };
+  const worker = startWorker(mock.orca, fakeScanner(() => current), { now: NOON, priceBook });
+  t.after(() => worker.stop());
+  await worker.ready;
+  const sessions = mock.handlers.get('usage.sessions');
+  const report = mock.handlers.get('usage.report');
+  assert.equal((await sessions({ selected })).selected.costUsd, 8);
+  assert.equal((await report({})).totals.costUsd, 8);
+  assert.match(mock.statusUpdates().at(-1).tooltip, /\$8\.00 est\./);
+  await mock.handlers.get('prices.reset')();
+  assert.deepEqual(mock.posts, [['usage.changed', { generatedAt: NOON().toISOString(), pricesChanged: true }]]);
+  assert.equal((await sessions({ selected })).selected.costUsd, 3);
+  assert.equal((await report({})).totals.costUsd, 3);
+  assert.match(mock.statusUpdates().at(-1).tooltip, /\$3\.00 est\./);
 });
 
 // Stands in for createScanner. `scan(n)` gets the 1-based call number and returns a scan result.
@@ -270,8 +315,6 @@ test('startWorker registers the usage, session, and price handlers', async () =>
     'prices.sync',
     'prices.undo',
     'sources.toggle',
-    'usage.breakdown',
-    'usage.explain',
     'usage.refresh',
     'usage.report',
     'usage.sessions',
@@ -586,6 +629,7 @@ test('an SSH host that finishes inside the wait is merged with status ok and no 
   mock.settings.sshHosts = 'box';
   const report = await mock.handlers.get('usage.report')({});
   assert.equal(report.sources.find((s) => s.id === 'ssh:box').state, 'ok');
+  assert.deepEqual(report.sources.find((s) => s.id === 'ssh:box').agents, ['claude']);
   assert.equal(report.totals.turns, 2);
   assert.equal(mock.changedPosts(), 0);
   await worker.stop();
@@ -707,9 +751,26 @@ test('status and folder entries from the scan show on report.sources, with local
   assert.equal(local.state, 'warning');
   assert.equal(local.message, '2 transcript files could not be read');
   assert.equal(local.records, 1);
+  assert.deepEqual(new Set(local.agents), new Set(['claude', 'codex']));
+  assert.equal(missing.host, 'local');
+  assert.equal(present.host, 'local');
   assert.deepEqual([missing.id, missing.kind, missing.label, missing.state, missing.message], ['folder:' + folder, 'folder', folder, 'warning', 'Folder not found']);
   assert.deepEqual([present.id, present.state, present.files, present.records], ['folder:' + folder + '-codex', 'ok', 3, 4]);
   assert.deepEqual([present.provider, present.source, present.latestRecordAt, present.path], ['codex', 'orca', '2026-11-03T01:00:00.000Z', `${folder}-codex`]);
+  await worker.stop();
+});
+
+test('machine agents exclude missing default probes but retain real and disabled sources', async () => {
+  const mock = mockOrca();
+  const scanner = fakeScanner(() => result([], false, { folders: [
+    { path: '/missing/claude', kind: 'claude', source: 'default', state: 'empty', files: 0, records: 0 },
+    { path: '/missing/opencode', kind: 'opencode', source: 'default', state: 'empty', files: 0, records: 0 },
+    { path: '/local/codex', kind: 'codex', source: 'default', state: 'off', files: 0, records: 0 },
+  ] }));
+  const worker = startWorker(mock.orca, scanner, { now: NOON, pollMs: 60_000 });
+  await worker.ready;
+  const report = await mock.handlers.get('usage.report')({});
+  assert.deepEqual(report.sources.find((s) => s.id === 'local').agents, ['codex']);
   await worker.stop();
 });
 
@@ -918,108 +979,6 @@ test('statusText shows today tokens, cost and cache hit rate', async () => {
   assert.match(statusText({}).tooltip, /no cache use yet/);
 });
 
-
-import { createFold } from '../src/core/breakdown/fold.mjs';
-
-function breakdownWorld() {
-  const fold = createFold({ harness: 'claude', host: 'local' });
-  fold.add({ t: 'meta', cwd: '/w/proj', sessionId: 's1' });
-  const records = [];
-  const turns = [
-    { input: 10, cacheRead: 0, cacheWrite: 20_000, output: 300 },
-    { input: 10, cacheRead: 20_000, cacheWrite: 600_300, output: 300 },
-  ];
-  turns.forEach((u, i) => {
-    const ts = new Date(2026, 10, 3, 9, i).toISOString();
-    if (i === 1) fold.add({ t: 'arrival', ts, bucket: 'tools', target: { key: 'src/big.mjs', label: 'big.mjs', kind: 'file' }, chars: 9000, images: 0, offset: 77, bytes: 9000 });
-    fold.add({ t: 'request', key: `k${i}`, ts, model: 'claude-opus-5-5', usage: { ...u, cacheWrite1h: 0 } });
-    records.push(usageRecord({ ts, model: 'claude-opus-5-5', cwd: '/w/proj', key: `k${i}`, ...u }));
-  });
-  const scan = { digests: [{ path: '/t/s1.jsonl', compressed: false, sessionId: 's1', digest: fold.digest() }], files: [{ path: '/t/s1.jsonl', provider: 'claude', host: 'local', sessionId: 's1', state: 'ok' }], done: 1, total: 1 };
-  return { records, scan };
-}
-
-function fakeDigests(scan, delayMs = 0) {
-  const calls = { scan: 0, extra: [] };
-  return {
-    calls,
-    scanner: {
-      async scan({ extra }) {
-        calls.scan++;
-        calls.extra.push(extra);
-        if (delayMs) await sleep(delayMs);
-        return scan;
-      },
-      progress: () => ({ done: 0, total: 1 }),
-      async close() {},
-    },
-  };
-}
-
-test('usage.breakdown matches the usage.report total and finds the large result', async () => {
-  const mock = mockOrca({ settings: { extraClaudeFolders: '/extra/claude' } });
-  const { records, scan } = breakdownWorld();
-  const digests = fakeDigests(scan);
-  const worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, pollMs: 60_000, makeDigestScanner: () => digests.scanner });
-  await worker.ready;
-  assert.equal(digests.calls.scan, 0, 'the poll never runs the digest scan');
-  const report = await mock.handlers.get('usage.report')({});
-  const view = await mock.handlers.get('usage.breakdown')({});
-  assert.ok(Math.abs(view.totals.usageUsd - report.totals.costUsd) < 1e-9);
-  assert.ok(Math.abs(view.totals.analysedUsd - view.totals.usageUsd) < 1e-9);
-  assert.deepEqual(digests.calls.extra[0].claude, ['/extra/claude']);
-  const finding = view.findings.find((f) => f.kind === 'large-results');
-  assert.ok(finding);
-  const explained = await mock.handlers.get('usage.explain')({ findingId: finding.id });
-  assert.ok(explained.prompt.startsWith('<!-- usage-insights explain v1 -->'));
-  assert.ok(explained.prompt.includes('/t/s1.jsonl'));
-  assert.ok(explained.estTokens > 0);
-  await assert.rejects(mock.handlers.get('usage.explain')({ findingId: 'nope' }), { code: 'invalid_params' });
-  const drilled = await mock.handlers.get('usage.breakdown')({ path: ['/w/proj'] });
-  assert.deepEqual(drilled.path, ['/w/proj']);
-  await worker.stop();
-});
-
-test('a slow digest scan answers loading, then posts usage.changed', async () => {
-  const mock = mockOrca();
-  const { records, scan } = breakdownWorld();
-  const digests = fakeDigests(scan, 60);
-  const worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, pollMs: 60_000, makeDigestScanner: () => digests.scanner, breakdownWaitMs: 5 });
-  await worker.ready;
-  const before = mock.changedPosts();
-  const first = await mock.handlers.get('usage.breakdown')({});
-  assert.deepEqual(first, { loading: { done: 0, total: 1 } });
-  await sleep(120);
-  assert.equal(mock.changedPosts(), before + 1);
-  await worker.stop();
-});
-
-test('a breakdown after an extra folder is added does not reuse the scan that started without it', async () => {
-  const mock = mockOrca();
-  const { records, scan } = breakdownWorld();
-  const digests = fakeDigests(scan, 60);
-  const worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, pollMs: 60_000, makeDigestScanner: () => digests.scanner, breakdownWaitMs: 5 });
-  await worker.ready;
-  await mock.handlers.get('usage.breakdown')({ range: 'all' });
-  mock.settings = { extraClaudeFolders: '/extra/claude' };
-  await mock.handlers.get('usage.breakdown')({ range: '7d' });
-  await sleep(150);
-  assert.equal(digests.calls.scan, 2);
-  assert.deepEqual(digests.calls.extra[1].claude, ['/extra/claude']);
-  await worker.stop();
-});
-
-test('usage.breakdown and usage.explain reject bad input', async () => {
-  const mock = mockOrca();
-  const worker = startWorker(mock.orca, fakeScanner(), { now: NOON, pollMs: 60_000, makeDigestScanner: () => fakeDigests({ digests: [], files: [] }).scanner });
-  await worker.ready;
-  await assert.rejects(mock.handlers.get('usage.breakdown')({ path: 'x' }), { code: 'invalid_params' });
-  await assert.rejects(mock.handlers.get('usage.breakdown')({ path: Array(9).fill('a') }), { code: 'invalid_params' });
-  await assert.rejects(mock.handlers.get('usage.breakdown')({ range: 'year' }), { code: 'invalid_params' });
-  await assert.rejects(mock.handlers.get('usage.explain')({}), { code: 'invalid_params' });
-  await worker.stop();
-});
-
 test('usage.report builds a new Report after local midnight even when the records are unchanged', async () => {
   const mock = mockOrca();
   const { build, options } = recordingBuild();
@@ -1037,18 +996,6 @@ test('usage.report builds a new Report after local midnight even when the record
   await handler({ range: '7d' });
   assert.equal(options.length, built + 1, 'a new day: rebuilt');
   assert.equal(options.at(-1).now.getDate(), 4);
-  await worker.stop();
-});
-
-test('usage.breakdown asks the digest scan for the sessions Usage has turns of in the range', async () => {
-  const mock = mockOrca();
-  const calls = [];
-  const digestScanner = { scan: async (opts) => (calls.push(opts), { digests: [], files: [] }), progress: () => ({ done: 0, total: 0 }), close: async () => {} };
-  const records = [usageRecord({ sessionId: 'recent' }), usageRecord({ sessionId: 'ancient', ts: '2020-01-01T12:00:00.000Z' })];
-  const worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, pollMs: 60_000, makeDigestScanner: () => digestScanner });
-  await worker.ready;
-  await mock.handlers.get('usage.breakdown')({ range: '30d' });
-  assert.deepEqual([...calls[0].sessions], ['recent']);
   await worker.stop();
 });
 

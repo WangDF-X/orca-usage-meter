@@ -70,10 +70,10 @@ function recordingFs(hooks = {}) {
   };
   const fs = {
     ...fsp,
-    async stat(file) {
+    async stat(file, options) {
       log.stats++;
       await hooks.stat?.(file);
-      return fsp.stat(file);
+      return fsp.stat(file, options);
     },
     async readdir(dir, options) {
       log.readdir.push(options);
@@ -1036,7 +1036,8 @@ test('multiple managed Claude profiles symlinked to the default projects are vis
     const root = path.join(data, 'claude-profiles', name, 'home');
     roots.push(root);
     await fsp.mkdir(root, { recursive: true });
-    await fsp.symlink(path.join(fx.claude, 'projects'), path.join(root, 'projects'), 'dir');
+    // Directory junctions exercise the same realpath handling without requiring Windows symlink privileges.
+    await fsp.symlink(path.join(fx.claude, 'projects'), path.join(root, 'projects'), process.platform === 'win32' ? 'junction' : 'dir');
   }
   await fsp.writeFile(fx.file('a.jsonl'), lines(claudeLine({ id: 'm1' })));
   const rec = recordingFs();
@@ -1165,13 +1166,16 @@ test('unsafe, negative and untrusted inode metadata never collapses unrelated fi
   }
 });
 
-test('exact bigint inode metadata can distinguish files beyond Number precision', async (t) => {
+test('64-bit file IDs deduplicate hardlinks but distinguish adjacent IDs beyond Number precision', async (t) => {
   const fx = await fixture(t);
   await fsp.writeFile(fx.file('a.jsonl'), lines(claudeLine({ id: 'one' })));
+  await fsp.link(fx.file('a.jsonl'), fx.file('linked.jsonl'));
   await fsp.writeFile(fx.file('b.jsonl'), lines(claudeLine({ id: 'two' })));
-  const fs = { ...fsp, stat: async (file) => Object.assign(Object.create(await fsp.stat(file)), {
-    ino: file.endsWith('a.jsonl') ? 9007199254740992n : 9007199254740993n, dev: 1n, nlink: 2n,
-  }) };
+  const fs = { ...fsp, async stat(file, options) {
+    const st = await fsp.stat(file, options);
+    const ino = file.endsWith('b.jsonl') ? 9007199254740993n : 9007199254740992n;
+    return Object.assign(st, { ino: options?.bigint ? ino : Number(ino), nlink: 2 });
+  } };
   const result = await createScanner({ env: fx.env, home: fx.base, fs, threads: 0 }).scan();
   assert.equal(result.files, 2);
   assert.equal(result.records.length, 2);
@@ -1181,14 +1185,14 @@ test('a trusted inode replacement with equal mtime and size rereads the file', a
   const fx = await fixture(t);
   const file = fx.file('a.jsonl');
   await fsp.writeFile(file, lines(claudeLine({ id: 'one' })));
-  // NTFS file IDs are 64-bit and usually too large to hold exactly, so the scanner rightly does not trust them.
-  const { ino } = await fsp.stat(file);
-  if (!Number.isSafeInteger(ino) || ino < 1) return t.skip('this file system has no inode the scanner can trust');
-  const fs = { ...fsp, stat: async (file) => Object.assign(Object.create(await fsp.stat(file)), { mtimeMs: 1000 }) };
-  const scanner = createScanner({ env: fx.env, home: fx.base, fs, threads: 0 });
+  const { ino } = await fsp.stat(file, { bigint: true });
+  if (ino < 1n) return t.skip('this file system has no inode the scanner can trust');
+  await fsp.utimes(file, new Date(T), new Date(T));
+  const scanner = createScanner({ env: fx.env, home: fx.base, threads: 0 });
   assert.equal((await scanner.scan()).records.toRecords()[0].key, 'one:req');
   const replacement = path.join(fx.base, 'replacement.jsonl');
   await fsp.writeFile(replacement, lines(claudeLine({ id: 'two' })));
+  await fsp.utimes(replacement, new Date(T), new Date(T));
   await fsp.rename(replacement, file);
   assert.equal((await scanner.scan({ force: true })).records.toRecords()[0].key, 'two:req');
 });

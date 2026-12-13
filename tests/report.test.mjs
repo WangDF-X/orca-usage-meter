@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReport } from '../src/core/report.mjs';
+import { buildReport, todayUsage } from '../src/core/report.mjs';
+import { asTable } from '../src/core/table.mjs';
 import { BUNDLED } from '../src/core/catalog-data.mjs';
 import { buildCatalog } from '../src/core/catalog.mjs';
 
@@ -19,6 +20,18 @@ function rec(date, over = {}) {
 }
 const build = (records, range = '7d', extra = {}) => buildReport(records, { range, now: NOW, ...extra });
 const model = (r, name) => r.byModel.find((m) => m.model === name);
+
+test('status totals match the report across local midnight, cache tiers and unknown models', () => {
+  const today = [
+    rec(ago(0, 0), { input: 1000, cacheWrite: 800, cacheWrite1h: 500, cacheRead: 2400 }),
+    rec(ago(0, 23), { model: 'claude-opus-5-5', input: 200_001, output: 17 }),
+    rec(NOW, { model: 'unpriced', input: 42 }),
+  ];
+  for (const rows of [[], today.slice(-1), today]) {
+    const records = [rec(ago(1, 23), { input: 99 }), ...rows, rec(ago(-1, 0), { input: 123 })];
+    assert.deepEqual(todayUsage(asTable(records), NOW), build(records).today);
+  }
+});
 
 test('totals sum the four token kinds and derive cache reuse', () => {
   const r = build([rec(ago(0), { input: 100, output: 50, cacheRead: 300, cacheWrite: 10 })]);
@@ -86,7 +99,7 @@ test('1d covers the local calendar day and preserves calendar and streak history
   assert.equal(r.totals.turns, 2);
   assert.equal(r.totals.sessions, 1);
   assert.equal(r.byModel[0].total, 15);
-  assert.deepEqual(r.byProject, [{ project: 'today', input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15, share: 1 }]);
+  assert.deepEqual({ ...r.byProject[0], costUsd: Math.round(r.byProject[0].costUsd * 1e6) / 1e6 }, { project: 'today', input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15, costUsd: 0.000105, share: 1, sessions: 1 });
   assert.equal(r.seriesByProvider[0].daily.length, 1);
   assert.equal(r.seriesByProvider[0].daily[0].total, 15);
   assert.deepEqual(r.calendar, build(records).calendar);
@@ -172,6 +185,23 @@ test('punchCard buckets tokens by local weekday and hour inside the range', () =
   assert.equal(r.punchCard.length, 168);
   assert.equal(r.punchCard[at.getDay() * 24 + 14], 7);
   assert.equal(r.punchCard.reduce((s, v) => s + v, 0), 7);
+});
+
+test('calendar costs distinguish no usage, unpriced usage and partial pricing', () => {
+  const report = build([
+    rec(ago(0), { input: 1000000 }),
+    rec(ago(0), { model: 'unknown-model', input: 100 }),
+    rec(ago(1), { model: 'unknown-model', input: 100 }),
+    rec(ago(100), { input: 1000000 }),
+  ]);
+  const today = report.calendar.at(-1);
+  assert.equal(today.costUsd, report.totals.costUsd);
+  assert.equal(today.hasUnpriced, true);
+  assert.equal(report.calendar.at(-2).costUsd, null);
+  assert.equal(report.calendar.at(-2).hasUnpriced, true);
+  assert.equal(report.calendar.at(-3).costUsd, 0);
+  assert.equal(report.calendar.at(-3).hasUnpriced, false);
+  assert.ok(report.calendar.find((d) => d.day === keyOf(ago(100))).costUsd > 0, 'cost history ignores the selected trend range');
 });
 
 test('calendar covers 182 days ending today and ignores the range', () => {

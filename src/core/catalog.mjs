@@ -47,16 +47,6 @@ function lookupModel(id, catalog) {
   return null;
 }
 
-// `cacheWrite` counts every cache write and `cacheWrite1h` its 1-hour TTL part.
-export function costOfTokens(entry, band, tokens = {}) {
-  const rates = tierFor(entry, band);
-  const write1h = num(tokens.cacheWrite1h);
-  const write5m = tokens.cacheWrite5m === undefined
-    ? Math.max(0, num(tokens.cacheWrite) - write1h)
-    : num(tokens.cacheWrite5m);
-  return linesCost(entry, rates, num(tokens.input), num(tokens.output), num(tokens.cacheRead), write5m, write1h);
-}
-
 export function requestCost(record, catalog) {
   const entry = resolveModel(record.model, catalog);
   if (!entry) return null;

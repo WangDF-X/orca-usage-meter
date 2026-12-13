@@ -1,4 +1,4 @@
-// The one place that lists and reads transcript files, for the records and digest scanners.
+// Shared transcript discovery and reading for usage records and selected session details.
 import { PROVIDERS } from '../core/providers.mjs';
 import { markedLines } from './lines.mjs';
 import { isTurnedOff, pathFor, pathIdentity as identityOf } from './paths.mjs';
@@ -43,7 +43,7 @@ export async function listTranscripts({ fs, platform = process.platform, roots, 
   const statAll = (paths) =>
     mapLimit(paths.filter((path) => !statted.has(path)), STAT_LIMIT, async (path) => {
       try {
-        statted.set(path, await fs.stat(path));
+        statted.set(path, transcriptStat(await fs.stat(path, { bigint: true })));
       } catch {
         statted.set(path, null);
       }
@@ -164,6 +164,18 @@ export async function listTranscripts({ fs, platform = process.platform, roots, 
   return { found: out, folders, stats };
 }
 
+// NTFS file IDs routinely exceed Number precision. Keep the exact identity from the same stat,
+// but give byte readers numeric sizes and preserve fractional milliseconds in existing cache keys.
+function transcriptStat(st) {
+  if (typeof st.size !== 'bigint') return st;
+  return {
+    dev: st.dev, ino: st.ino, nlink: st.nlink,
+    isFile: () => st.isFile(),
+    size: Number(st.size),
+    mtimeMs: Number(st.mtimeMs) + Number(st.mtimeNs % 1_000_000n) / 1e6,
+  };
+}
+
 // A hardlink is known by device and inode, trusted only as exact integers (a 64-bit inode can round in a
 // Number) and only with more than one link, so ordinary files and test filesystems use their path.
 function physicalId(path, st, platform) {
@@ -199,7 +211,6 @@ export async function readTranscript({
   stat = null,
   prior = null,
   pool = null,
-  mode = 'records',
   markers = null,
   open,
   maxWholeBytes = 64 << 20,
@@ -234,7 +245,6 @@ export async function readTranscript({
     if (pool && st.size > 0) {
       try {
         const { state, offset } = await pool.parse({
-          mode,
           kind: file.kind,
           ctx: file.ctx,
           compressed: file.compressed,
@@ -276,7 +286,6 @@ function bufferFor(size, scratch) {
 
 function feed(consumer, lines, markers) {
   if (consumer.pushBytes) return consumer.pushBytes(lines);
-  if (!markers && consumer.pushBuffer) return consumer.pushBuffer(lines);
   const text = linesText(lines, lines.length, markers);
   if (text) consumer.push(text);
 }

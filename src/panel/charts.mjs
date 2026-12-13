@@ -14,6 +14,7 @@ export const TOKEN_COLORS = { input: 'var(--s1)', output: 'var(--s2)', cacheRead
 
 const months = () => t('months')
 const weekdays = () => t('weekdays')
+const millions = (value) => `${((Number(value) || 0) / 1e6).toFixed(2)}M`
 
 export function esc(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -43,8 +44,8 @@ function shortDay(day) {
   return `${months()[Number(m) - 1]} ${num}`
 }
 
-function svg(w, h, body, label) {
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}" xmlns="http://www.w3.org/2000/svg">${body}</svg>`
+function svg(w, h, body, label, cls = 'chart') {
+  return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}" xmlns="http://www.w3.org/2000/svg">${body}</svg>`
 }
 
 function empty(w, h, label) {
@@ -130,11 +131,12 @@ export function calendarHeatmap(calendar, { cell = 11, gap = 2 } = {}) {
   const left = 26
   const top = 14
   const step = cell + gap
-  const w = left + weeks * step
+  const w = Math.max(left + weeks * step, left + 32)
   const h = top + 7 * step
   const lv = levels(calendar.map((d) => d.total))
   let body = ''
   let lastMonth = -1
+  const monthLabels = []
   calendar.forEach((d, i) => {
     const pos = i + offset
     const col = Math.floor(pos / 7)
@@ -142,17 +144,22 @@ export function calendarHeatmap(calendar, { cell = 11, gap = 2 } = {}) {
     const x = left + col * step
     const y = top + row * step
     const month = Number(d.day.slice(5, 7)) - 1
-    if (row === 0 || i === 0) {
-      if (month !== lastMonth && col < weeks - 1) {
-        body += `<text x="${x}" y="10" class="t-muted">${months()[month]}</text>`
-        lastMonth = month
-      }
+    if (month !== lastMonth) {
+      const text = months()[month]
+      const labelWidth = getLocale() === 'zh-CN' ? 30 : 24
+      const labelX = Math.max(left, Math.min(x, w - labelWidth))
+      // Give the newest month priority if a partial first/last week overlaps.
+      while (monthLabels.length && monthLabels.at(-1).x + labelWidth + 4 > labelX) monthLabels.pop()
+      monthLabels.push({ x: labelX, text })
+      lastMonth = month
     }
-    const tip = esc(JSON.stringify({ title: shortDay(d.day), rows: [[t('token.tokens'), d.total]] }))
+    const price = d.costUsd == null ? t('ov.costUnpriced') : '$' + d.costUsd.toFixed(2) + (d.hasUnpriced ? '+' : '')
+    const tip = esc(JSON.stringify({ title: shortDay(d.day), rows: [[t('token.tokens'), millions(d.total)], [t('metric.cost'), price]] }))
     body += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" class="mark cell q${lv[i]}" data-tip="${tip}"/>`
   })
+  for (const month of monthLabels) body += `<text x="${month.x}" y="10" class="t-muted">${esc(month.text)}</text>`
   for (const r of [1, 3, 5]) body += `<text x="0" y="${top + r * step + cell - 2}" class="t-muted">${weekdays()[r]}</text>`
-  return svg(w, h, body, label)
+  return svg(w, h, body, label, 'chart calendar-svg')
 }
 
 // Weekday x hour punch card; dot area follows the value.
@@ -230,16 +237,6 @@ export function hBars(items, { width = 360, row = 24, labelW = Math.min(180, Mat
     body += `<text x="${width}" y="${y + row / 2 + 4}" text-anchor="end" class="t-muted">${esc(it.note ?? compact(it.value))}</text></g>`
   })
   return svg(width, items.length * row, body, label)
-}
-
-export function sparkline(values, { width = 96, height = 26 } = {}) {
-  const v = (values || []).map((x) => Number(x) || 0)
-  if (v.length < 2) return svg(width, height, '', t('chart.trend'))
-  const max = Math.max(...v) || 1
-  const pts = v.map((x, i) => [(i / (v.length - 1)) * (width - 4) + 2, height - 3 - (x / max) * (height - 6)])
-  const d = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
-  const [lx, ly] = pts[pts.length - 1]
-  return svg(width, height, `<polyline points="${d}" fill="none" class="spark" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${lx}" cy="${ly}" r="2.5" class="spark-dot"/>`, t('chart.trend'))
 }
 
 export const PROVIDER_COLORS = { claude: 'var(--s2)', codex: 'var(--s1)', opencode: 'var(--s3)', antigravity: 'var(--s4)' }
@@ -335,6 +332,90 @@ export function areaTrend(series, { metric = 'total', width = 420, height = 200,
     body += dayLabel(days[j], x(j).toFixed(1), top + plotH + 14, anchor, withWeekday)
   }
   return svg(width, height, `<defs>${defs}</defs>${body}`, label)
+}
+
+// Shared dates, independently scaled zero-based axes. Token series stack; the
+// cost line never stacks and breaks across days with unknown prices.
+export function usageCostTrend(daily, { series = [], width = 420, height = 240, showTokens = true, showCost = true } = {}) {
+  const label = t('chart.dailyUsageCost')
+  if (!daily?.length) return empty(width, height, label)
+  const left = 44
+  const right = 56
+  const top = 26
+  const bottom = daily.length <= 14 ? 34 : 22
+  const plotW = Math.max(1, width - left - right)
+  const plotH = Math.max(1, height - top - bottom)
+  const base = top + plotH
+  const x = (i) => left + (daily.length === 1 ? plotW / 2 : i * plotW / (daily.length - 1))
+  const count = (n) => Number.isFinite(Number(n)) ? Math.max(0, Number(n)) : 0
+  const live = series.length ? series : [{ label: t('metric.tokens'), color: 'var(--s1)', values: daily.map((d) => d.total) }]
+  const totals = daily.map((_, i) => live.reduce((sum, s) => sum + count(s.values[i]), 0))
+  const cost = (d) => typeof d.costUsd === 'number' && Number.isFinite(d.costUsd) && d.costUsd >= 0 ? d.costUsd : null
+  const tokenMax = niceMax(Math.max(0, ...totals))
+  const costMax = niceMax(Math.max(0, ...daily.map((d) => cost(d) ?? 0)))
+  const costAvailable = daily.some((d) => cost(d) != null)
+  const ty = (v) => base - v / tokenMax * plotH
+  const cy = (v) => base - v / costMax * plotH
+  const money = (v) => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const costTick = (v) => v >= 1000 ? '$' + compact(v) : '$' + v.toFixed(costMax < 0.01 ? 4 : costMax < 1 ? 3 : 2)
+  const costColor = 'var(--cost-line)'
+  let body = ''
+  if (showTokens) body += `<text x="${left}" y="12" class="t-muted">${esc(t('metric.tokens'))}</text>`
+  if (showCost) body += `<text x="${width - right}" y="12" text-anchor="end" fill="${costColor}">${esc(t('metric.cost'))} · ${costAvailable ? 'USD' : esc(t('ov.costUnpriced'))}</text>`
+  for (let step = 0; step <= 4; step++) {
+    const ratio = step / 4
+    const y = base - ratio * plotH
+    body += `<line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}" class="grid"/>`
+    if (showTokens) body += `<text x="${left - 7}" y="${y + 3}" text-anchor="end" class="t-muted">${esc(compact(tokenMax * ratio))}</text>`
+    if (showCost && costAvailable) body += `<text x="${width - right + 7}" y="${y + 3}" fill="${costColor}">${esc(costTick(costMax * ratio))}</text>`
+  }
+  const linear = (points) => points.map(([px, py], i) => `${i ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`).join('')
+  if (showTokens) {
+    const cumulative = daily.map(() => 0)
+    live.forEach((s) => {
+      const lower = cumulative.map((v, i) => [x(i), ty(v)])
+      s.values.forEach((v, i) => { if (i < cumulative.length) cumulative[i] += count(v) })
+      const upper = cumulative.map((v, i) => [x(i), ty(v)])
+      body += `<path class="token-area" d="${linear(upper)}${linear(lower.reverse()).replace(/^M/, 'L')}Z" fill="${s.color}" fill-opacity=".2"/>`
+      body += `<path d="${linear(upper)}" fill="none" stroke="${s.color}" stroke-opacity=".8" stroke-width="1.5" stroke-linejoin="round"/>`
+    })
+    if (daily.length === 1) body += `<circle cx="${x(0)}" cy="${ty(totals[0])}" r="3" fill="var(--s1)"/>`
+  }
+  if (showCost) {
+    let points = []
+    const flush = () => {
+      if (points.length > 1) body += `<path class="cost-line" d="${smoothPath(points)}" fill="none" stroke="${costColor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`
+      else if (points.length) body += `<circle class="cost-line" cx="${points[0][0]}" cy="${points[0][1]}" r="3" fill="${costColor}"/>`
+      points = []
+    }
+    daily.forEach((d, i) => {
+      const value = cost(d)
+      if (value == null) flush()
+      else points.push([x(i), cy(value)])
+    })
+    flush()
+  }
+  const slot = daily.length > 1 ? plotW / (daily.length - 1) : plotW
+  daily.forEach((d, i) => {
+    const value = cost(d)
+    const rows = [
+      [t('metric.tokens'), millions(totals[i])],
+      [t('metric.cost'), value == null ? t('ov.costUnpriced') : money(value) + (d.hasUnpriced ? '+' : '')],
+      ...live.map((s) => [s.label, millions(count(s.values[i]))]),
+    ]
+    const tip = esc(JSON.stringify({ title: shortDay(d.day), rows }))
+    const start = Math.max(left, x(i) - slot / 2)
+    const end = Math.min(width - right, x(i) + slot / 2)
+    body += `<g class="mark xhair" data-tip="${tip}"><rect class="hit" x="${start}" y="${top}" width="${end - start}" height="${plotH}"/><line class="xline" x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${base}"/>`
+    if (showTokens) body += `<circle class="xdot" cx="${x(i)}" cy="${ty(totals[i])}" r="3" fill="var(--s1)"/>`
+    if (showCost && value != null) body += `<circle class="xdot" cx="${x(i)}" cy="${cy(value)}" r="3.5" fill="${costColor}"/>`
+    body += '</g>'
+  })
+  // Both axes already have a gutter, so centre even the outer dates to avoid crowding their neighbours.
+  for (const i of dayTicks(daily.length, slot, getLocale() === 'zh-CN' ? 52 : 46)) {
+    body += dayLabel(daily[i].day, x(i), base + 14, 'middle', daily.length <= 14)
+  }
+  return svg(width, height, body, label)
 }
 
 // One thin rounded bar split into segments with 2px gaps. segments: [{ label, value, color }]
