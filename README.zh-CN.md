@@ -82,7 +82,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 ## 项目 — 跟随当前项目
 
 <p align="center">
-  <img src="images/screenshot-projects.png" alt="项目页：时间范围、工作区筛选、每日趋势和各工作区用量" width="820">
+  <img src="images/screenshot-projects-zh.png" alt="项目页：时间范围、工作区筛选、每日趋势和各工作区用量" width="820">
 </p>
 
 项目页自动跟随 Orca 当前聚焦的工作区，并显示该项目的用量：
@@ -95,7 +95,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 - **模型：** 查看项目用量主要来自哪些模型。
 
 <p align="center">
-  <img src="images/screenshot-project-workspace.png" alt="项目页按工作区筛选：KPI、趋势和模型只统计所选工作区，表格行高亮" width="820">
+  <img src="images/screenshot-project-workspace-zh.png" alt="项目页按工作区筛选：KPI、趋势和模型只统计所选工作区，表格行高亮" width="820">
 </p>
 
 选择工作区后，整个项目报告会切换到该工作区口径，表格中对应行会高亮。再次点击工作区名称即可回到全部工作区。
@@ -105,7 +105,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 ## 全局 — 查看所有用量
 
 <p align="center">
-  <img src="images/screenshot-overview.png" alt="全局用量：Token 总量、预估费用、缓存命中率和每日图表" width="820">
+  <img src="images/screenshot-overview-zh.png" alt="全局用量：Token 总量、预估费用、缓存命中率和每日图表" width="820">
 </p>
 
 全局页把所有来源和机器合并成一份报告：
@@ -117,13 +117,13 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 - 展开数据来源，查看状态或关闭某个目录。
 
 <p align="center">
-  <img src="images/screenshot-cost.png" alt="每日 Token 与费用曲线、Token 构成、智能体和模型排行" width="820">
+  <img src="images/screenshot-cost-zh.png" alt="每日 Token 与费用曲线、Token 构成、智能体和模型排行" width="820">
 </p>
 
 图表下方的 **Tokens** 和 **Cost** 开关可以只保留一个指标。构成区显示 Token 混合比例和各智能体占比；排行区可以按费用、Token、日期或名称排序。
 
 <p align="center">
-  <img src="images/screenshot-filters.png" alt="全局筛选：Orca 工作树、智能体、模型、机器和缓存 Token" width="820">
+  <img src="images/screenshot-filters-zh.png" alt="全局筛选：Orca 工作树、智能体、模型、机器和缓存 Token" width="820">
 </p>
 
 筛选器可以只看 Orca 工作树、指定智能体、部分模型、某台机器，或选择是否包含缓存 Token。
@@ -131,7 +131,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 页面最下方的数据来源说明会告诉你这些数字来自哪里。
 
 <p align="center">
-  <img src="images/screenshot-activity.png" alt="26 周活动热力图、每日趋势和工作节奏" width="820">
+  <img src="images/screenshot-activity-zh.png" alt="26 周活动热力图、每日趋势和工作节奏" width="820">
 </p>
 
 活动热力图适合看长期习惯；工作节奏按星期和小时展示用量，适合找出自己最常工作的时段。
@@ -139,7 +139,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 ## 价格与费用估算
 
 <p align="center">
-  <img src="images/screenshot-prices.png" alt="价格浮层：当前价格来源和同步价格入口" width="820">
+  <img src="images/screenshot-prices-zh.png" alt="价格浮层：当前价格来源和同步价格入口" width="820">
 </p>
 
 费用按公开 API 价格估算，可能与实际账单有差异，尤其是未定价模型和自定义模型。
