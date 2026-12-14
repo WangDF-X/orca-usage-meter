@@ -43,10 +43,9 @@ test('setLocale, toggleLocale and t translate and fall back cleanly', () => {
   const prev = getLocale()
   try {
     setLocale('en', { persist: false })
-    assert.equal(t('hero.global'), 'Global usage')
+    assert.equal(t('global.tab'), 'Global')
     assert.equal(toggleLocale(), 'zh-CN')
-    assert.equal(t('hero.global'), '全局用量')
-    assert.equal(t('hero.updated', { time: '12:00' }), '更新于 12:00')
+    assert.equal(t('global.tab'), '全局')
     assert.equal(t('nonexistent.key'), 'nonexistent.key')
   } finally {
     setLocale(prev, { persist: false })

@@ -138,6 +138,7 @@ Date.now = () => NOW.getTime();
 
 const click = (sel, ms = 300) => `setTimeout(() => document.querySelector(${JSON.stringify(sel)})?.click(), ${ms});`
 const scrollTo = (sel, ms = 700) => `setTimeout(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 16); }, ${ms});`
+const chooseWorkspace = (ms = 1100) => `setTimeout(() => { const s = document.querySelector('#project-workspace'); if (s && s.options.length > 1) { s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); } }, ${ms});`
 
 // The Orca mark, read from an Orca install (it is Orca's logo, so it isn't copied into this repo).
 // Set ORCA_LOGO to an SVG path, or the newest AppImage cache under ~/.cache/orca is searched.
@@ -215,11 +216,13 @@ shots.push(frame('cover', [{ file: demoPanel('cover', { actions: click('[data-ra
 // 1. Overview, wide.
 shots.push(frame('screenshot-overview', [{ file: demoPanel('overview', { actions: click('[data-range="30d"]') }), w: 1440, h: 880 }]))
 // 2. Projects: each Orca project with the usage of its worktrees and folders.
-shots.push(frame('screenshot-projects', [{ file: demoPanel('projects', { projects: true, actions: click('[data-range="30d"]', 700) }), w: 1440, h: 880 }]))
+shots.push(frame('screenshot-projects', [{ file: demoPanel('projects', { projects: true, actions: click('[data-range="30d"]', 700) }), w: 1440, h: 980 }]))
+shots.push(frame('screenshot-project-workspace', [{ file: demoPanel('project-workspace', { projects: true, actions: click('[data-range="30d"]', 700) + chooseWorkspace(1050) }), w: 1440, h: 980 }]))
 // 3. Show only the cost curve, followed by the token mix and ranking.
 shots.push(frame('screenshot-cost', [{ file: demoPanel('cost', { actions: click('[data-range="30d"]') + click('[data-trend-visible=tokens]', 600) + scrollTo('#trend-section', 1100) }), w: 1120, h: 920 }]))
 // 4. Filters menu open, worktrees only.
 shots.push(frame('screenshot-filters', [{ file: demoPanel('filters', { actions: click('[data-scope=worktrees]') + click('#filters-btn', 700) }), w: 1440, h: 880 }]))
+shots.push(frame('screenshot-prices', [{ file: demoPanel('prices', { actions: click('#prices-btn', 900) }), w: 1440, h: 900 }]))
 // 5. Activity calendar and rhythm, light theme.
 shots.push(frame('screenshot-activity', [{ file: demoPanel('activity', { theme: 'light', actions: click('[data-range="90d"]') + click('[data-trend-mode=calendar]', 500) + click('#mix-section summary', 650) + click('#ranking-section summary', 700) + click('#rhythm-toggle', 750) + scrollTo('#trend-section', 900) }), w: 1080, h: 920 }], { bg: 'light' }))
 // 6. Both sidebar views at the same time of day, localized for each README.

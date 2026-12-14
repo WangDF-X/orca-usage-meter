@@ -104,6 +104,21 @@ test('daily series are zero-filled and carry priced cost', () => {
   assert.equal(unpriced.projects[0].hasUnpriced, true);
 });
 
+test('each workspace carries its own daily series and model ranking', () => {
+  const r = build([
+    rec(ago(0), { cwd: '/work/app', input: 900_000 }),
+    rec(ago(1), { cwd: '/work/app-wt', sessionId: 's2', provider: 'codex', model: 'gpt-5-codex', input: 100_000 }),
+  ]);
+  const main = r.projects[0].workspaces.find((workspace) => workspace.id === 'w-app');
+  const feature = r.projects[0].workspaces.find((workspace) => workspace.id === 'w-wt');
+  assert.equal(main.daily.length, 7);
+  assert.equal(main.daily.at(-1).total, 900_000);
+  assert.deepEqual(main.models.map((model) => [model.model, model.share]), [['claude-opus-5-5', 1]]);
+  assert.equal(feature.daily.length, 7);
+  assert.equal(feature.daily.at(-2).total, 100_000);
+  assert.deepEqual(feature.models.map((model) => [model.model, model.share]), [['gpt-5-codex', 1]]);
+});
+
 test('models and agents are ranked inside a project with their share of it', () => {
   const r = build([
     rec(ago(0), { cwd: '/work/app', model: 'claude-opus-5-5', input: 900_000 }),

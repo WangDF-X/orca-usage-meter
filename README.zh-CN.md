@@ -7,40 +7,152 @@
   Usage Meter
 </h1>
 
-在 Orca 右侧栏查看 **Claude Code、Codex、OpenCode 和 Antigravity CLI** 的 Token 用量、上下文占用和预估 API 费用。
+<p align="center">
+  <strong>看清每一枚 Token 去了哪里。</strong><br>
+  在 Orca 右侧栏查看 Claude Code、Codex、OpenCode 和 Antigravity CLI 的 Token、上下文和预估 API 费用。
+</p>
 
 <p align="center">
-  <img src="images/screenshot-sidebar-zh.png" alt="左侧为所选会话的上下文占用，右侧为全局每日用量与费用趋势" width="900">
+  <img src="images/screenshot-sidebar-zh.png" alt="Usage Meter 右侧栏：左侧是会话上下文占用，右侧是全局每日 Token 与费用趋势" width="900">
 </p>
+
+## Usage Meter 是什么？
+
+Usage Meter 是一个 Orca 插件，把本机 Agent 的会话记录和数据库整理成一份清晰的用量报告。它回答这些问题：
+
+- 哪个会话用了最多 Token？它的上下文由什么组成？
+- 哪个项目、工作区或模型在推高今天的费用？
+- Agent 复用了多少缓存？
+- 最近 7 天、30 天或 90 天的用量如何变化？
+- 我通常在星期几、几点工作？
+
+它支持 **Claude Code**、**Codex**、**OpenCode** 和 **Antigravity CLI**，也可以合并多个目录、机器和 SSH 主机的用量。
+
+所有数据都在本机处理，不会上传；同步价格时也只下载公开价格表。
+
+## 主要功能
+
+- **三个视图回答三个问题：** 会话、项目、全局。
+- **会话级细节：** 上下文构成、响应时间、输出速度和模型排行。
+- **跟随当前项目：** 自动跟随 Orca 聚焦的工作区，支持时间范围和工作区筛选。
+- **全局对比：** 每日 Token 与费用、26 周热力图、工作节奏和排行。
+- **本地且私密：** 读取本地记录，只缓存用量元数据，不上传用量。
+- **Orca 原生体验：** 右侧栏面板、状态栏今日 Token 和会话选择记忆。
 
 ## 安装
 
-在 Orca **1.4.248 或更高版本**中，打开 **Settings → Plugins → Add plugin → From a Git URL**，粘贴以下地址：
+**需要 Orca 1.4.248 或更高版本。**
+
+1. 打开 **Settings → Plugins**。
+2. 搜索 **Usage Meter**，点击 **Install**。
+3. 点击 Orca 右侧栏的柱状图图标打开面板。
+
+如果插件目录中还没有显示，可以改用 Git 地址安装：
+
+**Settings → Plugins → Add plugin → From a Git URL**
 
 ```text
 https://github.com/WangDF-X/orca-usage-meter
 ```
 
-点击右侧栏的柱状图图标打开面板。状态栏显示今日 Token 用量，悬停可查看预估费用和缓存命中率，点击可显示或隐藏右侧栏。
+不需要安装额外的运行时或依赖，插件直接运行在你的 Orca 主机上。
 
-## 查看用量
+Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会展示它申请的权限。它只读取本机用量记录和工作区元数据，不会上传用量数据。
 
-- **所选会话**：默认打开这一页。搜索并选择会话，即可查看累计用量、费用、活跃时段和模型排行。当前工作区已打开的会话优先显示，面板会记住上次选择。记录支持时，还能查看每轮上下文占用和响应耗时。
-- **项目**：自动跟随 Orca 当前聚焦的工作区，按所选时间范围显示该项目的每日 Token、费用和各工作区用量。项目页不筛选数据来源，已删除的工作区仍保留历史。
-- **全局用量**：在同一张图上对比 Token 用量和费用，可按日期、智能体、模型、机器或 Orca 工作树筛选。下方提供 26 周热力图、模型与项目排行，以及可排序的「日期 × 模型」明细表。
+## 快速开始
 
-智能体完成一轮对话后，用量会自动更新。点击右上角的刷新按钮可立即重新扫描。
+1. **打开面板。** 点击右侧栏的柱状图图标，或点击状态栏中的今日 Token。
+2. **选择视图。** 在顶部切换「会话」「项目」或「全局」。
+3. **选择时间范围。** 今天、7 天、30 天、90 天、全部历史，或自定义日期。
+4. **查看价格。** 点击右上角「价格」，查看当前价格来源或同步公开价格表。
+5. **按需刷新。** Agent 完成一轮对话后用量会自动更新，也可以随时手动刷新。
 
-## 数据来源与价格
+状态栏显示今日 Token。悬停可查看预估费用和缓存命中率，点击可显示或隐藏右侧栏。
 
-插件读取本机的 Claude Code 和 Codex 会话记录，以及 OpenCode 和 Antigravity CLI 数据库。在 **Settings → Plugins → Usage Meter** 中，可为 Claude Code 和 Codex 添加额外目录或 Linux、macOS SSH 主机。展开全局页的「数据来源」即可查看状态或启停目录。
+## 会话 — 看清一次对话
 
-费用按公开 API 价格估算，可能与实际账单不同。点击「同步价格」可获取 [LiteLLM](https://github.com/BerriAI/litellm) 和 [models.dev](https://models.dev) 的最新价格，预览差异后只应用勾选的条目。支持撤销更新或恢复内置价格。
+选择一个会话，查看它的累计 Token、预估费用、缓存命中率和活跃情况。记录支持时，还可以看到：
 
-用量在本机统计，同步价格时不会上传用量数据。插件仅缓存用量元数据，不缓存消息正文或工具输出。
+- **上下文占用：** 最近一次请求的上下文窗口用了多少，以及系统上下文、用户消息、助手消息和工具结果各占多少。
+- **性能：** 首 Token 时间、端到端时间、输出速度和每轮耗时。
+- **模型排行：** 这个会话用了哪些模型，各占多少。
+
+当前工作区已打开的会话会优先显示，面板也会记住上次选择。
+
+## 项目 — 跟随当前项目
+
+<p align="center">
+  <img src="images/screenshot-projects.png" alt="项目页：时间范围、工作区筛选、每日趋势和各工作区用量" width="820">
+</p>
+
+项目页自动跟随 Orca 当前聚焦的工作区，并显示该项目的用量：
+
+- **时间范围：** 今天、7 天、30 天、90 天、全部历史，或自定义日期。
+- **工作区筛选：** 选择一个工作区后，统计卡、每日趋势和模型只聚焦该工作区；切回「全部工作区」可查看整个项目。
+- **统计卡：** Token、预估费用、会话/轮次、缓存命中率和最近活跃时间。
+- **每日 Token：** 所选范围内的每日用量，以及有用量的天数。
+- **工作区：** 对比项目下各文件夹和工作树的 Token、费用、会话数和最近活跃时间。
+- **模型：** 查看项目用量主要来自哪些模型。
+
+<p align="center">
+  <img src="images/screenshot-project-workspace.png" alt="项目页按工作区筛选：KPI、趋势和模型只统计所选工作区，表格行高亮" width="820">
+</p>
+
+选择工作区后，整个项目报告会切换到该工作区口径，表格中对应行会高亮。再次点击工作区名称即可回到全部工作区。
+
+已归档或删除的工作区仍保留历史。项目页不筛选数据来源，始终对应当前正在开发的项目。
+
+## 全局 — 查看所有用量
+
+<p align="center">
+  <img src="images/screenshot-overview.png" alt="全局用量：Token 总量、预估费用、缓存命中率和每日图表" width="820">
+</p>
+
+全局页把所有来源和机器合并成一份报告：
+
+- 按日期、数据来源、智能体、模型、机器或 Orca 工作树筛选；
+- 在同一张图上对比 Token 和预估费用；
+- 查看 26 周活动热力图，以及按星期和小时分布的工作节奏；
+- 查看模型排行、项目排行和「日期 × 模型」明细；
+- 展开数据来源，查看状态或关闭某个目录。
+
+<p align="center">
+  <img src="images/screenshot-cost.png" alt="每日 Token 与费用曲线、Token 构成、智能体和模型排行" width="820">
+</p>
+
+图表下方的 **Tokens** 和 **Cost** 开关可以只保留一个指标。构成区显示 Token 混合比例和各智能体占比；排行区可以按费用、Token、日期或名称排序。
+
+<p align="center">
+  <img src="images/screenshot-filters.png" alt="全局筛选：Orca 工作树、智能体、模型、机器和缓存 Token" width="820">
+</p>
+
+筛选器可以只看 Orca 工作树、指定智能体、部分模型、某台机器，或选择是否包含缓存 Token。
+
+页面最下方的数据来源说明会告诉你这些数字来自哪里。
+
+<p align="center">
+  <img src="images/screenshot-activity.png" alt="26 周活动热力图、每日趋势和工作节奏" width="820">
+</p>
+
+活动热力图适合看长期习惯；工作节奏按星期和小时展示用量，适合找出自己最常工作的时段。
+
+## 价格与费用估算
+
+<p align="center">
+  <img src="images/screenshot-prices.png" alt="价格浮层：当前价格来源和同步价格入口" width="820">
+</p>
+
+费用按公开 API 价格估算，可能与实际账单有差异，尤其是未定价模型和自定义模型。
+
+点击右上角的 **价格** 可以：
+
+- 查看当前使用内置价格还是已同步价格，以及更新时间；
+- 从 [LiteLLM](https://github.com/BerriAI/litellm) 和 [models.dev](https://models.dev) **同步价格**；
+- 预览变更后只应用勾选的条目；
+- **撤销**更新，或**重置**为内置价格。
 
 <details>
-<summary>自定义价格（可选）</summary>
+<summary>使用自定义价格（可选）</summary>
 
 将 `price-overrides.json` 保存到插件缓存目录后刷新。价格单位为美元/百万 Token，优先于同步价格。
 
@@ -57,14 +169,54 @@ https://github.com/WangDF-X/orca-usage-meter
 
 </details>
 
-## 开发
+## 这些数字是什么意思？
 
-使用 Node.js 22.13 或更高版本，无需安装额外依赖。
+| 指标 | 含义 |
+| --- | --- |
+| **Token** | 输入 + 输出 + 缓存 Token，取决于缓存设置。 |
+| **输入 / 输出** | Prompt Token 和生成 Token。 |
+| **缓存读取 / 写入** | 从 prompt cache 复用的 Token，以及写入缓存的 Token。 |
+| **缓存命中率** | 可读取的 Prompt 中有多少来自缓存。通常越高越省。 |
+| **预估费用** | 按公开价格计算的估算值；未定价模型会被标记。 |
+| **会话 / 轮次** | 不同 Agent 会话数和记录的总轮次。 |
+| **上下文** | 最近一次请求占用了模型上下文窗口的多少，以及由什么组成。 |
+| **首 Token / TPS** | 首 Token 时间和输出速度，适用于支持的记录。 |
+| **活跃天数** | 所选范围内有用量记录的天数。 |
+| **工作节奏** | 按星期和小时分布的用量，用来看自己的工作习惯。 |
 
-```sh
-node scripts/build.mjs
-node --test tests/*.test.mjs
-orca plugin dev load .
-```
+## 数据来源与隐私
+
+Usage Meter 会读取：
+
+- **Claude Code** 和 **Codex** 的会话记录；
+- 本机 **OpenCode** 和 **Antigravity CLI** 数据库；
+- 在 **Settings → Plugins → Usage Meter** 中添加的额外目录和 **Linux / macOS SSH 主机**。
+
+展开全局页的 **数据来源**，可以查看状态或关闭某个目录。
+
+用量在本机处理。同步价格时只下载公开价格表，不会发送任何用量数据。插件只缓存用量元数据，不缓存消息正文或工具输出。
+
+## 常见问题
+
+| 现象 | 可以尝试 |
+| --- | --- |
+| **看不到用量** | 打开「数据来源」，确认目录已被识别并启用，然后点击刷新。 |
+| **某个 Agent 没出现** | 确认它有本地会话记录，或把目录添加到额外目录。被关闭的来源仍会列出，但不计入统计。 |
+| **SSH 来源一直加载** | 检查主机名、密钥或 ssh-agent 登录方式，并确认远端是 Linux 或 macOS。暂不支持密码登录。 |
+| **切换时间范围后总量没变** | 这个项目在更早日期可能没有用量。Tokens 卡同时显示日均值，方便看出范围变化。 |
+| **费用和账单不一致** | 费用是按公开价格计算的估算值；未定价模型会被标记，也可以添加自定义价格。 |
+| **只统计输入/输出 Token** | 在全局页打开「筛选」，关闭「包含缓存 Token」。 |
+| **找不到面板** | 确认插件已在 **Settings → Plugins** 中启用，然后点击右侧栏的柱状图图标。 |
+
+## 兼容性
+
+- **Orca：** 1.4.248 或更高版本。
+- **平台：** Windows、macOS 和 Linux。
+- **Agent：** Claude Code、Codex、OpenCode、Antigravity CLI；每个都是可选的。
+- **远程来源：** SSH 主机需要 Linux 或 macOS，只支持密钥或 ssh-agent 登录。
+
+## 更新日志
+
+版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 [MIT](LICENSE) · 基于 Etherll 的 [Usage Insights](https://github.com/Etherll/orca-usage-insights) 开发。

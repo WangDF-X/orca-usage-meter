@@ -98,7 +98,7 @@ p { margin: 0; }
 .filter-btn:focus-visible,
 .toggle input:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
 
-.ctrl-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.ctrl-actions { margin-left: auto; position: relative; display: inline-flex; align-items: center; gap: 6px; }
 .icon-btn {
   display: inline-grid;
   place-items: center;
@@ -131,6 +131,32 @@ p { margin: 0; }
   transition: background-color .15s ease, color .15s ease;
 }
 .lang-btn:hover { background: var(--muted); color: var(--fg); }
+
+.price-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--muted) 76%, var(--card));
+  color: var(--muted-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.price-btn:hover,
+.price-btn[aria-expanded="true"] { background: var(--muted); color: var(--fg); }
+.price-btn:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
+
+@media (max-width: 560px) {
+  .price-btn { width: 32px; padding: 0; }
+  .price-btn-text { display: none; }
+}
 
 .filter-btn {
   display: inline-flex;
@@ -316,6 +342,11 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .project-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 16px; }
 .project-range { min-width: 0; }
 .project-head-title { min-width: 0; }
+.project-workspace-filter { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted-fg); }
+.project-workspace-filter[hidden] { display: none; }
+.project-workspace-filter span { flex: none; }
+.project-workspace-filter select { flex: 1 1 auto; min-width: 0; max-width: 320px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--muted) 76%, var(--card)); color: var(--fg); font: inherit; padding: 5px 9px; }
+.project-workspace-filter select:focus { background: var(--muted); }
 #project-follow { font-size: 10.5px; }
 
 .project-section { --section-accent: var(--s1); }
@@ -334,6 +365,12 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .project-ws-table td:nth-child(2) { text-align: left; }
 .project-ws-table td:first-child { min-width: 150px; white-space: normal; }
 .project-ws-name { display: block; font-weight: 570; overflow-wrap: anywhere; }
+button.project-ws-name { border: 0; background: transparent; color: var(--fg); font: inherit; font-weight: 570; text-align: start; padding: 0; cursor: pointer; }
+button.project-ws-name:hover { color: var(--s1); text-decoration: underline; text-underline-offset: 2px; }
+button.project-ws-name:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.project-ws-table tr.is-selected td { background: color-mix(in srgb, var(--s1) 8%, transparent); }
+.project-ws-table tr.is-selected td:first-child { box-shadow: inset 2px 0 0 var(--s1); }
+.project-ws-table tr.is-selected .project-ws-name { color: var(--s1); }
 .project-ws-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 3px; }
 .project-ws-branch { font-size: 10.5px; color: var(--muted-fg); }
 .project-ws-branch::before { content: "⑂"; margin-right: 3px; }
@@ -411,10 +448,6 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .usage-hero .global-kpi-note { margin-top: 7px; }
 #global-panel { gap: 8px; }
 .usage-query { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.query-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
-.query-label { color: var(--muted-fg); font-size: 11px; font-weight: 550; }
-.query-updated { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.query-updated:empty { display: none; }
 .usage-query .global-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .range-nav { display: flex; flex-wrap: wrap; gap: 4px clamp(4px, 1.6vw, 16px); }
 .range-nav button {
@@ -1296,10 +1329,21 @@ input:focus-visible, select:focus-visible, .table-wrap:focus-visible { outline: 
 .sk-card.tall { height: 240px; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
-/* Footer prices & footnote */
-.prices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; justify-content: center; padding-top: 4px; }
+/* Header prices popover */
+.price-pop { left: auto; right: 0; width: min(340px, calc(100vw - 24px)); padding: 0; }
+.price-pop[hidden] { display: none; }
+.price-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.price-pop-head h3 { font-size: 12px; font-weight: 650; letter-spacing: .01em; }
+.price-pop-head .icon-btn { width: 26px; height: 26px; }
+.prices { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 12px; font-size: 12px; }
 .prices[hidden] { display: none; }
-.prices .warn, .warn { flex-basis: 100%; text-align: center; color: var(--s4); font-size: 12px; }
+.price-copy { color: var(--muted-fg); line-height: 1.5; }
+.price-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.price-actions .link-btn { color: var(--s1); font-weight: 550; }
+.price-pop .warn { flex-basis: auto; text-align: left; }
+.warn { color: var(--s4); font-size: 12px; }
+#prices-empty { padding: 0 12px 12px; }
+#prices-empty[hidden] { display: none; }
 .footnote { font-size: 11px; text-align: center; padding: 0 4px 4px; line-height: 1.5; }
 
 /* Tooltip */
@@ -1405,13 +1449,22 @@ dialog .icon-btn { margin-left: 0; }
   <h1 class="sr-only" data-i18n="hero.title">Usage Meter</h1>
   <header class="dashboard-controls">
     <div class="seg" role="radiogroup" id="dashboard-mode" aria-label="Usage scope" data-i18n-aria-label="dashboard.scope">
-      <button type="button" role="radio" data-dashboard-mode="session" aria-controls="session-panel" aria-checked="true" data-i18n="session.title">Selected session</button>
+      <button type="button" role="radio" data-dashboard-mode="session" aria-controls="session-panel" aria-checked="true" data-i18n="session.tab">Session</button>
       <button type="button" role="radio" data-dashboard-mode="projects" aria-controls="projects-panel" aria-checked="false" tabindex="-1" data-i18n="projects.title">Projects</button>
-      <button type="button" role="radio" data-dashboard-mode="global" aria-controls="global-panel" aria-checked="false" tabindex="-1" data-i18n="hero.global">Global usage</button>
+      <button type="button" role="radio" data-dashboard-mode="global" aria-controls="global-panel" aria-checked="false" tabindex="-1" data-i18n="global.tab">Global</button>
     </div>
     <div class="ctrl-actions">
+      <button type="button" class="price-btn" id="prices-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="prices-pop" title="Prices" data-i18n-title="prices.label" aria-label="Prices" data-i18n-aria-label="prices.label"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 13 20a2 2 0 0 1-2.8 0L4 13.8V4h9.8L20 10.2a2 2 0 0 1 0 2.8Z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg><span class="price-btn-text" data-i18n="prices.label">Prices</span></button>
       <button type="button" class="lang-btn" id="lang-toggle" title="Switch language to 简体中文" data-i18n="lang.toggle" data-i18n-title="lang.toggleTitle">中文</button>
       <button type="button" class="icon-btn" id="refresh" title="Rescan transcripts" aria-label="Rescan transcripts" data-i18n-title="refresh.title" data-i18n-aria-label="refresh.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
+      <div class="popover price-pop" id="prices-pop" role="dialog" aria-labelledby="prices-pop-title" hidden>
+        <div class="price-pop-head">
+          <h3 id="prices-pop-title" data-i18n="prices.label">Prices</h3>
+          <button type="button" class="icon-btn" id="prices-close" aria-label="Close" data-i18n-aria-label="sync.close">✕</button>
+        </div>
+        <section id="prices" class="prices" aria-label="Prices" data-i18n-aria-label="prices.label" hidden></section>
+        <p id="prices-empty" class="muted small" data-i18n="prices.empty">Price status unavailable.</p>
+      </div>
     </div>
   </header>
 
@@ -1434,9 +1487,6 @@ dialog .icon-btn { margin-left: 0; }
 
   <section id="usage-toolbar" class="usage-toolbar" hidden>
     <section class="usage-query" aria-label="Usage controls" data-i18n-aria-label="toolbar.label">
-    <div class="query-heading">
-      <p id="updated" class="query-updated muted" aria-live="polite"></p>
-    </div>
     <nav class="controls global-controls" aria-label="Filters" data-i18n-aria-label="filters.label">
       <div class="range-nav" role="radiogroup" aria-label="Range" data-i18n-aria-label="range.label" id="ranges">
         <button type="button" role="radio" data-i18n="range.1d" data-range="1d" aria-checked="false" tabindex="-1">Today</button><button type="button" role="radio" data-i18n="range.7d" data-range="7d" aria-checked="true">7d</button><button type="button" role="radio" data-i18n="range.30d" data-range="30d" aria-checked="false" tabindex="-1">30d</button><button type="button" role="radio" data-i18n="range.90d" data-range="90d" aria-checked="false" tabindex="-1">90d</button><button type="button" role="radio" data-i18n="range.all" data-range="all" aria-checked="false" tabindex="-1">All</button><button type="button" role="radio" data-i18n="range.custom" data-range="custom" aria-checked="false" tabindex="-1" aria-controls="custom-range">Custom</button>
@@ -1589,9 +1639,6 @@ dialog .icon-btn { margin-left: 0; }
         <p class="muted global-rhythm-sub" data-i18n="rhythm.sub">When you work in the date range, by weekday and hour.</p>
         <div id="punch" class="scroll-x global-chart-surface"></div>
       </details>
-
-      <section id="prices" class="prices" aria-label="Prices" data-i18n-aria-label="prices.label" hidden></section>
-      <p class="footnote muted" data-i18n="footnote.usage">Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.</p>
     </div>
   </div>
 
@@ -1626,6 +1673,10 @@ dialog .icon-btn { margin-left: 0; }
             </section>
           </section>
         </section>
+        <label class="project-workspace-filter" id="project-workspace-filter" for="project-workspace" hidden>
+          <span data-i18n="projects.workspaceFilter">Workspace</span>
+          <select id="project-workspace" aria-label="Workspace" data-i18n-aria-label="projects.workspaceFilter"></select>
+        </label>
       </div>
       <p id="projects-note" class="notice note" role="status" hidden></p>
       <div id="projects-kpis" class="session-kpis" hidden>
@@ -1653,6 +1704,8 @@ dialog .icon-btn { margin-left: 0; }
       </details>
     </div>
   </div>
+
+  <p class="footnote muted" data-i18n="footnote.usage">Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.</p>
 
   <dialog id="session-picker" aria-labelledby="session-picker-title">
     <header>
@@ -1787,10 +1840,9 @@ const MESSAGES = {
     'chart.unknown': 'Unknown',
 
     'hero.title': 'Usage Meter',
-    'hero.global': 'Global usage',
+    'global.tab': 'Global',
     'dashboard.scope': 'Usage scope',
     'hero.reading': 'Reading local agent usage…',
-    'hero.updated': 'Updated {time}',
     'hero.tokensTitle': '{count} tokens',
     'hero.allHistory': 'All history',
     'hero.includesCache': 'Includes cache tokens',
@@ -1799,6 +1851,7 @@ const MESSAGES = {
     'hero.sub': 'tokens · {cost}{plus} est.',
 
     'session.title': 'Selected session',
+    'session.tab': 'Session',
     'session.untitled': 'Untitled session',
     'session.choose': 'Choose session',
     'session.change': 'Change session',
@@ -1991,11 +2044,17 @@ const MESSAGES = {
     'projects.models': 'Models',
     'projects.modelCount': '{count} models',
     'projects.tokensRangeSub': '{daily}/day · {in} in · {out} out',
+    'projects.workspaceFilter': 'Workspace',
+    'projects.allWorkspaces': 'All workspaces',
+    'projects.workspaceNoUsage': 'No usage in this workspace for the selected range.',
+    'projects.selectWorkspace': 'Filter by {name}',
     'projects.activeDays': '{count} active days',
     'projects.noWorkspaces': 'No workspaces in this range.',
     'footnote.usage': 'Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.',
 
     'prices.label': 'Prices',
+    'prices.loading': 'Loading prices…',
+    'prices.empty': 'Price status unavailable.',
     'sync.title': 'Sync prices',
     'sync.desc': 'Fetches public price lists from LiteLLM and models.dev. Nothing about your usage is sent. Only the rows you tick are applied, and Undo puts the previous prices back.',
     'sync.close': 'Close',
@@ -2213,10 +2272,9 @@ const MESSAGES = {
     'chart.unknown': '未知',
 
     'hero.title': 'Usage Meter',
-    'hero.global': '全局用量',
+    'global.tab': '全局',
     'dashboard.scope': '用量范围',
     'hero.reading': '正在读取本地 Agent 用量…',
-    'hero.updated': '更新于 {time}',
     'hero.tokensTitle': '{count} tokens',
     'hero.allHistory': '全部历史',
     'hero.includesCache': '包含缓存 tokens',
@@ -2225,6 +2283,7 @@ const MESSAGES = {
     'hero.sub': 'tokens · 估算 {cost}{plus}',
 
     'session.title': '所选会话',
+    'session.tab': '会话',
     'session.untitled': '未命名会话',
     'session.choose': '选择会话',
     'session.change': '切换会话',
@@ -2417,11 +2476,17 @@ const MESSAGES = {
     'projects.models': '模型',
     'projects.modelCount': '{count} 个模型',
     'projects.tokensRangeSub': '日均 {daily} · 输入 {in} · 输出 {out}',
+    'projects.workspaceFilter': '工作区',
+    'projects.allWorkspaces': '全部工作区',
+    'projects.workspaceNoUsage': '这个工作区在所选时间范围内没有用量。',
+    'projects.selectWorkspace': '筛选 {name}',
     'projects.activeDays': '{count} 天有用量',
     'projects.noWorkspaces': '此区间内没有工作区。',
     'footnote.usage': '数据读取自 Claude Code 与 Codex 会话记录、本地 OpenCode 和 Antigravity CLI 数据库，以及设置中添加的文件夹和 SSH 主机。多账户历史已合并统计，不会上传任何用量数据。费用按 API 公开价格估算。',
 
     'prices.label': '价格',
+    'prices.loading': '正在读取价格…',
+    'prices.empty': '价格状态暂不可用。',
     'sync.title': '同步价格',
     'sync.desc': '从 LiteLLM 和 models.dev 获取公开价格表，不会发送任何你的用量数据。仅应用你勾选的条目；点击“撤销”可恢复此前价格。',
     'sync.close': '关闭',
@@ -3782,12 +3847,13 @@ function priceLine(status) {
   const aText = o?.aliases ? `, ${t(o.aliases === 1 ? 'price.aliasOne' : 'price.aliasMany', { count: o.aliases })}` : ''
   const own = o ? ` · <span title="${esc(o.file)}">+ ${esc(t('price.overrides', { models: mText, aliases: aText }))}</span>` : ''
   const problems = o?.problems?.length ? `<p class="warn">${esc(t('price.overridesProblems', { problems: o.problems.slice(0, 3).join('; '), ellipsis: o.problems.length > 3 ? '…' : '' }))}</p>` : ''
-  const actions = [
+  const copy = `<span class="price-copy">${esc(from)}${own}</span>`
+  const actions = `<span class="price-actions">${[
     `<button class="link-btn" data-price="sync">${esc(t('price.syncBtn'))}</button>`,
     status.canUndo ? `<button class="link-btn" data-price="undo">${esc(t('price.undoBtn'))}</button>` : '',
     status.overlay ? `<button class="link-btn" data-price="reset">${esc(t('price.resetBtn'))}</button>` : '',
-  ].join('')
-  return `<span class="muted">${esc(from)}${own}</span>${actions}${problems}`
+  ].join('')}</span>`
+  return `${copy}${actions}${problems}`
 }
 
 // A row whose sources give exactly the price in use changes nothing, so it is counted, not listed.
@@ -4186,8 +4252,8 @@ const state = {
   range: '7d', defaultRange: '7d', rangePicked: false, startDate: '', endDate: '',
   models: null, modelSearch: '', provider: 'all', host: 'all', scope: 'all', cache: true,
   trendMode: 'type', ranking: 'model', sort: 'default', report: null, prices: null, sync: null,
-  started: false, busy: false, stale: false, needsRender: false, again: null, pricesStale: true,
-  projects: null, projectId: null, projectRange: '30d', projectStartDate: '', projectEndDate: '',
+  started: false, busy: false, stale: false, needsRender: false, again: null, pricesStale: true, pricesLoading: false,
+  projects: null, projectId: null, workspaceId: 'all', projectRange: '30d', projectStartDate: '', projectEndDate: '',
   projectsStarted: false, projectsBusy: false,
   projectsStale: true, projectsAgain: false, projectsRead: 0, reportKey: '', projectsKey: '',
 }
@@ -4931,11 +4997,10 @@ function render() {
   positionMenu()
 }
 
-// Range, filters, model list and the shared "updated" line. Both the global report and the project
-// page use it; only the scope switch is global-only.
+// Range, filters, model list and date hint. Both the global report and the project page use it;
+// only the scope switch is global-only.
 function renderControls(r, { scope }) {
   const zone = timeZoneName()
-  $('updated').textContent = `${t('hero.updated', { time: new Date(r.generatedAt).toLocaleString(getLocale()) })} · ${zone}`
   $('date-hint').textContent = t('customRange.hintZone', { zone })
 
   for (const b of $('ranges').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.range === state.range))
@@ -5050,13 +5115,21 @@ function renderProjects() {
     return
   }
   $('projects-body').hidden = false
-  renderProjectNotes(r)
   const focused = focusedProject(r)
   const before = state.projectId
   if (focused) state.projectId = focused.id
   if (!r.projects.some((project) => project.id === state.projectId)) state.projectId = r.projects[0]?.id ?? null
-  if (state.projectId !== before) globalThis.scrollTo?.({ top: 0 })
-  renderProjectView(r)
+  if (state.projectId !== before) {
+    state.workspaceId = 'all'
+    globalThis.scrollTo?.({ top: 0 })
+  }
+  const project = r.projects.find((entry) => entry.id === state.projectId)
+  const workspaces = project?.workspaces || []
+  if (state.workspaceId !== 'all' && !workspaces.some((workspace) => workspaceKey(workspace) === state.workspaceId)) state.workspaceId = 'all'
+  const workspace = workspaces.find((entry) => workspaceKey(entry) === state.workspaceId) || null
+  renderProjectNotes(r, workspace)
+  renderProjectWorkspaceFilter(project)
+  renderProjectView(r, project, workspace)
   const following = Boolean(focused && focused.id === state.projectId)
   $('project-follow').hidden = !following
   $('project-follow').textContent = following ? t('projects.followingShort') : ''
@@ -5065,9 +5138,51 @@ function renderProjects() {
   positionMenu()
 }
 
-function renderProjectNotes(r) {
+function workspaceKey(workspace) {
+  return String(workspace?.id ?? workspace?.path ?? workspace?.name ?? '')
+}
+
+function workspaceLabel(workspace) {
+  const bits = [workspace.name]
+  if (workspace.branch && workspace.branch !== workspace.name) bits.push(workspace.branch)
+  if (workspace.archived) bits.push(t('projects.archived'))
+  return bits.join(' · ')
+}
+
+function renderProjectWorkspaceFilter(project) {
+  const filter = $('project-workspace-filter')
+  const select = $('project-workspace')
+  const workspaces = project?.workspaces || []
+  filter.hidden = workspaces.length === 0
+  if (filter.hidden) {
+    state.workspaceId = 'all'
+    select.innerHTML = ''
+    select.dataset.signature = ''
+    return
+  }
+  const signature = JSON.stringify([getLocale(), workspaces.map((workspace) => [workspaceKey(workspace), workspaceLabel(workspace)])])
+  if (select.dataset.signature !== signature) {
+    select.innerHTML = [
+      `<option value="all">${esc(t('projects.allWorkspaces'))}</option>`,
+      ...workspaces.map((workspace) => `<option value="${esc(workspaceKey(workspace))}">${esc(workspaceLabel(workspace))}</option>`),
+    ].join('')
+    select.dataset.signature = signature
+  }
+  select.value = state.workspaceId
+  select.setAttribute('aria-label', t('projects.workspaceFilter'))
+}
+
+function selectProjectWorkspace(id) {
+  const next = id || 'all'
+  if (next === state.workspaceId) return
+  state.workspaceId = next
+  if (state.projects) renderProjects()
+}
+
+function renderProjectNotes(r, workspace = null) {
   const notes = []
-  if (r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
+  if (workspace && workspace.turns === 0) notes.push(t('projects.workspaceNoUsage'))
+  else if (!workspace && r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
   if (r.workspaceError) notes.push(t('projects.stale', { err: r.workspaceError }))
   if (r.workspacesTruncated) notes.push(t('projects.truncated'))
   $('projects-note').hidden = !notes.length
@@ -5124,8 +5239,8 @@ function renderProjectKpis(project, r, { daily = project.daily } = {}) {
   })
 }
 
-function renderProjectView(r) {
-  const project = r.projects.find((entry) => entry.id === state.projectId)
+function renderProjectView(r, project = null, workspace = null) {
+  project ??= r.projects.find((entry) => entry.id === state.projectId)
   if (!project) {
     $('project-title').textContent = '—'
     $('project-meta').innerHTML = ''
@@ -5139,24 +5254,28 @@ function renderProjectView(r) {
   }
   $('project-title').textContent = project.name
   $('project-title').title = project.name
+  const view = workspace || project
+  const viewHost = workspace?.hostId || project.hostId
   const pills = [
-    `<span class="session-agent">${esc(project.hostId ? hostLabel(project.hostId) : t('projects.thisMachine'))}</span>`,
-    `<span class="session-agent">${esc(t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) }))}</span>`,
+    `<span class="session-agent">${esc(viewHost ? hostLabel(viewHost) : t('projects.thisMachine'))}</span>`,
+    workspace
+      ? `<span class="session-agent">${esc(workspace.name)}</span>`
+      : `<span class="session-agent">${esc(t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) }))}</span>`,
   ]
   if (project.archivedWorkspaceCount) {
     pills.push(`<span class="session-agent">${esc(t(project.archivedWorkspaceCount === 1 ? 'projects.archivedOne' : 'projects.archivedMany', { count: project.archivedWorkspaceCount.toLocaleString(getLocale()) }))}</span>`)
   }
   $('project-meta').innerHTML = pills.join('')
-  renderProjectKpis(project, r)
+  renderProjectKpis(view, r)
   $('project-ws-title').textContent = t('projects.workspaces')
-  const activeDays = (project.daily || []).filter((day) => day.total > 0).length
+  const activeDays = (view.daily || []).filter((day) => day.total > 0).length
   $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
   $('project-ws-meta').textContent = t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) })
-  const modelCount = (project.models || []).filter((model) => model.total > 0).length
+  const modelCount = (view.models || []).filter((model) => model.total > 0).length
   $('project-models-meta').textContent = modelCount ? t('projects.modelCount', { count: modelCount.toLocaleString(getLocale()) }) : ''
-  renderProjectTrend(project.daily)
-  renderWorkspaceTable(project.workspaces)
-  renderProjectModels(project.models)
+  renderProjectTrend(view.daily)
+  renderWorkspaceTable(project.workspaces, state.workspaceId)
+  renderProjectModels(view.models)
 }
 
 function renderProjectTrend(daily) {
@@ -5178,15 +5297,17 @@ function barWidth(value, list) {
   return max > 0 ? Math.max(2, (value / max) * 100).toFixed(1) : '0'
 }
 
-function renderWorkspaceTable(workspaces) {
+function renderWorkspaceTable(workspaces, selectedId = 'all') {
   const rows = (workspaces || []).map((workspace) => {
+    const key = workspaceKey(workspace)
+    const selected = selectedId !== 'all' && key === selectedId
     const cost = workspace.costUsd == null || (workspace.hasUnpriced && workspace.costUsd === 0)
       ? t('ov.costUnpriced') : money(workspace.costUsd) + (workspace.hasUnpriced ? '+' : '')
     const branch = workspace.branch && workspace.branch !== workspace.name ? `<span class="project-ws-branch">${esc(workspace.branch)}</span>` : ''
     const archived = workspace.archived ? `<span class="project-pill">${esc(t('projects.archived'))}</span>` : ''
     const meta = branch || archived ? `<span class="project-ws-meta">${branch}${archived}</span>` : ''
-    return `<tr>
-      <td><span class="project-ws-name">${esc(workspace.name)}</span>${meta}</td>
+    return `<tr class="${selected ? 'is-selected' : ''}">
+      <td><button type="button" class="project-ws-name" data-workspace-id="${esc(key)}" aria-pressed="${selected}" title="${esc(t('projects.selectWorkspace', { name: workspace.name }))}">${esc(workspace.name)}</button>${meta}</td>
       <td class="muted">${esc(t(workspace.kind === 'folder' ? 'projects.folder' : 'projects.worktree'))}</td>
       <td class="project-ws-tokens"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span>${esc(compact(workspace.total))}</span></td>
       <td>${esc(cost)}</td>
@@ -5231,11 +5352,31 @@ function shortDate(iso) {
 
 let lastPriceLine = null
 function renderPrices() {
-  const html = priceLine(state.prices)
-  if (html === lastPriceLine) return
-  lastPriceLine = html
-  $('prices').hidden = !state.prices
-  $('prices').innerHTML = html
+  const hasPrices = Boolean(state.prices)
+  $('prices').hidden = !hasPrices
+  $('prices-empty').hidden = hasPrices
+  if (hasPrices) {
+    const html = priceLine(state.prices)
+    if (html !== lastPriceLine) {
+      lastPriceLine = html
+      $('prices').innerHTML = html
+    }
+    return
+  }
+  lastPriceLine = ''
+  $('prices').innerHTML = ''
+  $('prices-empty').textContent = t(state.pricesLoading ? 'prices.loading' : 'prices.empty')
+}
+
+function setPricesOpen(open) {
+  const pop = $('prices-pop')
+  const btn = $('prices-btn')
+  if (open === (btn.getAttribute('aria-expanded') === 'true')) return
+  pop.hidden = !open
+  btn.setAttribute('aria-expanded', String(open))
+  if (!open) return
+  if (!state.prices || state.pricesStale) loadPrices()
+  else renderPrices()
 }
 
 function renderNote() {
@@ -5290,13 +5431,15 @@ async function loadPrices() {
   const read = { report: state.report }
   priceRead = read
   state.pricesStale = false
+  state.pricesLoading = !state.prices
+  if (state.pricesLoading) renderPrices()
   try {
     const prices = await request('prices.status')
     if (read !== priceRead) return
     // A report can finish first when a local override changes during a status read.
     if (prices && state.report !== read.report && state.report?.prices && prices.version !== state.report.prices.version) {
       state.pricesStale = true
-      if (state.view === 'global') return loadPrices()
+      if (state.view === 'global' || !$('prices-pop').hidden) return loadPrices()
     }
     state.prices = prices
   } catch {
@@ -5305,14 +5448,20 @@ async function loadPrices() {
     state.pricesStale = true
   }
   priceRead = null
-  if (state.view === 'global') renderPrices()
+  state.pricesLoading = false
+  renderPrices()
 }
 
 async function priceAction(action) {
-  if (action === 'sync') return openSync()
+  if (action === 'sync') {
+    setPricesOpen(false)
+    return openSync()
+  }
   try {
     await request(action === 'undo' ? 'prices.undo' : 'prices.reset')
     $('live').textContent = action === 'undo' ? t('live.pricesUndo') : t('live.pricesReset')
+    state.pricesStale = true
+    loadPrices()
   } catch (err) {
     showStatus(t('err.changePrices', { err: err?.message || err }), true)
   }
@@ -5341,6 +5490,8 @@ async function applySync() {
     await request('prices.apply', { diffId: state.sync.diffId, keys })
     $('sync-dlg').close?.()
     $('live').textContent = t(keys.length === 1 ? 'live.pricesAppliedOne' : 'live.pricesAppliedMany', { count: keys.length })
+    state.pricesStale = true
+    loadPrices()
   } catch (err) {
     const stale = err?.code === 'stale_diff' || /stale_diff|out of date/.test(String(err?.message))
     $('sync-body').insertAdjacentHTML('afterbegin', `<p class="status error">${esc(stale ? t('err.stalePrices') : t('err.applyPrices', { err: err?.message || err }))}</p>`)
@@ -5349,9 +5500,20 @@ async function applySync() {
 }
 
 function bindPricesAndNotes() {
+  $('prices-btn').addEventListener('click', () => setPricesOpen($('prices-btn').getAttribute('aria-expanded') !== 'true'))
+  $('prices-close').addEventListener('click', () => setPricesOpen(false))
   $('prices').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-price]')
     if (b) priceAction(b.dataset.price)
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || $('prices-pop').hidden) return
+    e.preventDefault()
+    setPricesOpen(false)
+  })
+  document.addEventListener('pointerdown', (e) => {
+    if ($('prices-pop').hidden) return
+    if (!e.target.closest?.('#prices-pop, #prices-btn')) setPricesOpen(false)
   })
   $('note').addEventListener('click', (e) => {
     if (!e.target.closest('#note-ok')) return
@@ -5366,6 +5528,7 @@ function bindPricesAndNotes() {
 
 function onChanged(change) {
   if (change?.pricesChanged) state.pricesStale = true
+  if (state.pricesStale && !$('prices-pop').hidden) loadPrices()
   if (state.view === 'session') {
     state.stale = true
     state.projectsStale = true
@@ -5538,6 +5701,12 @@ function bindControls() {
       applyProjectDates()
     })
   }
+  $('project-workspace').addEventListener('change', (e) => selectProjectWorkspace(e.target.value))
+  $('project-workspaces').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-workspace-id]')
+    if (!button) return
+    selectProjectWorkspace(state.workspaceId === button.dataset.workspaceId ? 'all' : button.dataset.workspaceId)
+  })
   $('model-search').addEventListener('input', (e) => {
     state.modelSearch = e.target.value
     if (state.report) renderModels(state.report)
@@ -5645,8 +5814,8 @@ function bindControls() {
     } else {
       sessionPicker.needsRender = true
       render()
-      renderPrices()
     }
+    renderPrices()
     if (!$('note').hidden) {
       $('note').hidden = true
       renderNote()

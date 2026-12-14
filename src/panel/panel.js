@@ -14,8 +14,8 @@ const state = {
   range: '7d', defaultRange: '7d', rangePicked: false, startDate: '', endDate: '',
   models: null, modelSearch: '', provider: 'all', host: 'all', scope: 'all', cache: true,
   trendMode: 'type', ranking: 'model', sort: 'default', report: null, prices: null, sync: null,
-  started: false, busy: false, stale: false, needsRender: false, again: null, pricesStale: true,
-  projects: null, projectId: null, projectRange: '30d', projectStartDate: '', projectEndDate: '',
+  started: false, busy: false, stale: false, needsRender: false, again: null, pricesStale: true, pricesLoading: false,
+  projects: null, projectId: null, workspaceId: 'all', projectRange: '30d', projectStartDate: '', projectEndDate: '',
   projectsStarted: false, projectsBusy: false,
   projectsStale: true, projectsAgain: false, projectsRead: 0, reportKey: '', projectsKey: '',
 }
@@ -759,11 +759,10 @@ export function render() {
   positionMenu()
 }
 
-// Range, filters, model list and the shared "updated" line. Both the global report and the project
-// page use it; only the scope switch is global-only.
+// Range, filters, model list and date hint. Both the global report and the project page use it;
+// only the scope switch is global-only.
 function renderControls(r, { scope }) {
   const zone = timeZoneName()
-  $('updated').textContent = `${t('hero.updated', { time: new Date(r.generatedAt).toLocaleString(getLocale()) })} · ${zone}`
   $('date-hint').textContent = t('customRange.hintZone', { zone })
 
   for (const b of $('ranges').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.range === state.range))
@@ -878,13 +877,21 @@ function renderProjects() {
     return
   }
   $('projects-body').hidden = false
-  renderProjectNotes(r)
   const focused = focusedProject(r)
   const before = state.projectId
   if (focused) state.projectId = focused.id
   if (!r.projects.some((project) => project.id === state.projectId)) state.projectId = r.projects[0]?.id ?? null
-  if (state.projectId !== before) globalThis.scrollTo?.({ top: 0 })
-  renderProjectView(r)
+  if (state.projectId !== before) {
+    state.workspaceId = 'all'
+    globalThis.scrollTo?.({ top: 0 })
+  }
+  const project = r.projects.find((entry) => entry.id === state.projectId)
+  const workspaces = project?.workspaces || []
+  if (state.workspaceId !== 'all' && !workspaces.some((workspace) => workspaceKey(workspace) === state.workspaceId)) state.workspaceId = 'all'
+  const workspace = workspaces.find((entry) => workspaceKey(entry) === state.workspaceId) || null
+  renderProjectNotes(r, workspace)
+  renderProjectWorkspaceFilter(project)
+  renderProjectView(r, project, workspace)
   const following = Boolean(focused && focused.id === state.projectId)
   $('project-follow').hidden = !following
   $('project-follow').textContent = following ? t('projects.followingShort') : ''
@@ -893,9 +900,51 @@ function renderProjects() {
   positionMenu()
 }
 
-function renderProjectNotes(r) {
+function workspaceKey(workspace) {
+  return String(workspace?.id ?? workspace?.path ?? workspace?.name ?? '')
+}
+
+function workspaceLabel(workspace) {
+  const bits = [workspace.name]
+  if (workspace.branch && workspace.branch !== workspace.name) bits.push(workspace.branch)
+  if (workspace.archived) bits.push(t('projects.archived'))
+  return bits.join(' · ')
+}
+
+function renderProjectWorkspaceFilter(project) {
+  const filter = $('project-workspace-filter')
+  const select = $('project-workspace')
+  const workspaces = project?.workspaces || []
+  filter.hidden = workspaces.length === 0
+  if (filter.hidden) {
+    state.workspaceId = 'all'
+    select.innerHTML = ''
+    select.dataset.signature = ''
+    return
+  }
+  const signature = JSON.stringify([getLocale(), workspaces.map((workspace) => [workspaceKey(workspace), workspaceLabel(workspace)])])
+  if (select.dataset.signature !== signature) {
+    select.innerHTML = [
+      `<option value="all">${esc(t('projects.allWorkspaces'))}</option>`,
+      ...workspaces.map((workspace) => `<option value="${esc(workspaceKey(workspace))}">${esc(workspaceLabel(workspace))}</option>`),
+    ].join('')
+    select.dataset.signature = signature
+  }
+  select.value = state.workspaceId
+  select.setAttribute('aria-label', t('projects.workspaceFilter'))
+}
+
+function selectProjectWorkspace(id) {
+  const next = id || 'all'
+  if (next === state.workspaceId) return
+  state.workspaceId = next
+  if (state.projects) renderProjects()
+}
+
+function renderProjectNotes(r, workspace = null) {
   const notes = []
-  if (r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
+  if (workspace && workspace.turns === 0) notes.push(t('projects.workspaceNoUsage'))
+  else if (!workspace && r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
   if (r.workspaceError) notes.push(t('projects.stale', { err: r.workspaceError }))
   if (r.workspacesTruncated) notes.push(t('projects.truncated'))
   $('projects-note').hidden = !notes.length
@@ -952,8 +1001,8 @@ function renderProjectKpis(project, r, { daily = project.daily } = {}) {
   })
 }
 
-function renderProjectView(r) {
-  const project = r.projects.find((entry) => entry.id === state.projectId)
+function renderProjectView(r, project = null, workspace = null) {
+  project ??= r.projects.find((entry) => entry.id === state.projectId)
   if (!project) {
     $('project-title').textContent = '—'
     $('project-meta').innerHTML = ''
@@ -967,24 +1016,28 @@ function renderProjectView(r) {
   }
   $('project-title').textContent = project.name
   $('project-title').title = project.name
+  const view = workspace || project
+  const viewHost = workspace?.hostId || project.hostId
   const pills = [
-    `<span class="session-agent">${esc(project.hostId ? hostLabel(project.hostId) : t('projects.thisMachine'))}</span>`,
-    `<span class="session-agent">${esc(t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) }))}</span>`,
+    `<span class="session-agent">${esc(viewHost ? hostLabel(viewHost) : t('projects.thisMachine'))}</span>`,
+    workspace
+      ? `<span class="session-agent">${esc(workspace.name)}</span>`
+      : `<span class="session-agent">${esc(t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) }))}</span>`,
   ]
   if (project.archivedWorkspaceCount) {
     pills.push(`<span class="session-agent">${esc(t(project.archivedWorkspaceCount === 1 ? 'projects.archivedOne' : 'projects.archivedMany', { count: project.archivedWorkspaceCount.toLocaleString(getLocale()) }))}</span>`)
   }
   $('project-meta').innerHTML = pills.join('')
-  renderProjectKpis(project, r)
+  renderProjectKpis(view, r)
   $('project-ws-title').textContent = t('projects.workspaces')
-  const activeDays = (project.daily || []).filter((day) => day.total > 0).length
+  const activeDays = (view.daily || []).filter((day) => day.total > 0).length
   $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
   $('project-ws-meta').textContent = t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) })
-  const modelCount = (project.models || []).filter((model) => model.total > 0).length
+  const modelCount = (view.models || []).filter((model) => model.total > 0).length
   $('project-models-meta').textContent = modelCount ? t('projects.modelCount', { count: modelCount.toLocaleString(getLocale()) }) : ''
-  renderProjectTrend(project.daily)
-  renderWorkspaceTable(project.workspaces)
-  renderProjectModels(project.models)
+  renderProjectTrend(view.daily)
+  renderWorkspaceTable(project.workspaces, state.workspaceId)
+  renderProjectModels(view.models)
 }
 
 function renderProjectTrend(daily) {
@@ -1006,15 +1059,17 @@ function barWidth(value, list) {
   return max > 0 ? Math.max(2, (value / max) * 100).toFixed(1) : '0'
 }
 
-function renderWorkspaceTable(workspaces) {
+function renderWorkspaceTable(workspaces, selectedId = 'all') {
   const rows = (workspaces || []).map((workspace) => {
+    const key = workspaceKey(workspace)
+    const selected = selectedId !== 'all' && key === selectedId
     const cost = workspace.costUsd == null || (workspace.hasUnpriced && workspace.costUsd === 0)
       ? t('ov.costUnpriced') : money(workspace.costUsd) + (workspace.hasUnpriced ? '+' : '')
     const branch = workspace.branch && workspace.branch !== workspace.name ? `<span class="project-ws-branch">${esc(workspace.branch)}</span>` : ''
     const archived = workspace.archived ? `<span class="project-pill">${esc(t('projects.archived'))}</span>` : ''
     const meta = branch || archived ? `<span class="project-ws-meta">${branch}${archived}</span>` : ''
-    return `<tr>
-      <td><span class="project-ws-name">${esc(workspace.name)}</span>${meta}</td>
+    return `<tr class="${selected ? 'is-selected' : ''}">
+      <td><button type="button" class="project-ws-name" data-workspace-id="${esc(key)}" aria-pressed="${selected}" title="${esc(t('projects.selectWorkspace', { name: workspace.name }))}">${esc(workspace.name)}</button>${meta}</td>
       <td class="muted">${esc(t(workspace.kind === 'folder' ? 'projects.folder' : 'projects.worktree'))}</td>
       <td class="project-ws-tokens"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span>${esc(compact(workspace.total))}</span></td>
       <td>${esc(cost)}</td>
@@ -1059,11 +1114,31 @@ function shortDate(iso) {
 
 let lastPriceLine = null
 function renderPrices() {
-  const html = priceLine(state.prices)
-  if (html === lastPriceLine) return
-  lastPriceLine = html
-  $('prices').hidden = !state.prices
-  $('prices').innerHTML = html
+  const hasPrices = Boolean(state.prices)
+  $('prices').hidden = !hasPrices
+  $('prices-empty').hidden = hasPrices
+  if (hasPrices) {
+    const html = priceLine(state.prices)
+    if (html !== lastPriceLine) {
+      lastPriceLine = html
+      $('prices').innerHTML = html
+    }
+    return
+  }
+  lastPriceLine = ''
+  $('prices').innerHTML = ''
+  $('prices-empty').textContent = t(state.pricesLoading ? 'prices.loading' : 'prices.empty')
+}
+
+function setPricesOpen(open) {
+  const pop = $('prices-pop')
+  const btn = $('prices-btn')
+  if (open === (btn.getAttribute('aria-expanded') === 'true')) return
+  pop.hidden = !open
+  btn.setAttribute('aria-expanded', String(open))
+  if (!open) return
+  if (!state.prices || state.pricesStale) loadPrices()
+  else renderPrices()
 }
 
 function renderNote() {
@@ -1118,13 +1193,15 @@ async function loadPrices() {
   const read = { report: state.report }
   priceRead = read
   state.pricesStale = false
+  state.pricesLoading = !state.prices
+  if (state.pricesLoading) renderPrices()
   try {
     const prices = await request('prices.status')
     if (read !== priceRead) return
     // A report can finish first when a local override changes during a status read.
     if (prices && state.report !== read.report && state.report?.prices && prices.version !== state.report.prices.version) {
       state.pricesStale = true
-      if (state.view === 'global') return loadPrices()
+      if (state.view === 'global' || !$('prices-pop').hidden) return loadPrices()
     }
     state.prices = prices
   } catch {
@@ -1133,14 +1210,20 @@ async function loadPrices() {
     state.pricesStale = true
   }
   priceRead = null
-  if (state.view === 'global') renderPrices()
+  state.pricesLoading = false
+  renderPrices()
 }
 
 async function priceAction(action) {
-  if (action === 'sync') return openSync()
+  if (action === 'sync') {
+    setPricesOpen(false)
+    return openSync()
+  }
   try {
     await request(action === 'undo' ? 'prices.undo' : 'prices.reset')
     $('live').textContent = action === 'undo' ? t('live.pricesUndo') : t('live.pricesReset')
+    state.pricesStale = true
+    loadPrices()
   } catch (err) {
     showStatus(t('err.changePrices', { err: err?.message || err }), true)
   }
@@ -1169,6 +1252,8 @@ async function applySync() {
     await request('prices.apply', { diffId: state.sync.diffId, keys })
     $('sync-dlg').close?.()
     $('live').textContent = t(keys.length === 1 ? 'live.pricesAppliedOne' : 'live.pricesAppliedMany', { count: keys.length })
+    state.pricesStale = true
+    loadPrices()
   } catch (err) {
     const stale = err?.code === 'stale_diff' || /stale_diff|out of date/.test(String(err?.message))
     $('sync-body').insertAdjacentHTML('afterbegin', `<p class="status error">${esc(stale ? t('err.stalePrices') : t('err.applyPrices', { err: err?.message || err }))}</p>`)
@@ -1177,9 +1262,20 @@ async function applySync() {
 }
 
 function bindPricesAndNotes() {
+  $('prices-btn').addEventListener('click', () => setPricesOpen($('prices-btn').getAttribute('aria-expanded') !== 'true'))
+  $('prices-close').addEventListener('click', () => setPricesOpen(false))
   $('prices').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-price]')
     if (b) priceAction(b.dataset.price)
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || $('prices-pop').hidden) return
+    e.preventDefault()
+    setPricesOpen(false)
+  })
+  document.addEventListener('pointerdown', (e) => {
+    if ($('prices-pop').hidden) return
+    if (!e.target.closest?.('#prices-pop, #prices-btn')) setPricesOpen(false)
   })
   $('note').addEventListener('click', (e) => {
     if (!e.target.closest('#note-ok')) return
@@ -1194,6 +1290,7 @@ function bindPricesAndNotes() {
 
 function onChanged(change) {
   if (change?.pricesChanged) state.pricesStale = true
+  if (state.pricesStale && !$('prices-pop').hidden) loadPrices()
   if (state.view === 'session') {
     state.stale = true
     state.projectsStale = true
@@ -1366,6 +1463,12 @@ function bindControls() {
       applyProjectDates()
     })
   }
+  $('project-workspace').addEventListener('change', (e) => selectProjectWorkspace(e.target.value))
+  $('project-workspaces').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-workspace-id]')
+    if (!button) return
+    selectProjectWorkspace(state.workspaceId === button.dataset.workspaceId ? 'all' : button.dataset.workspaceId)
+  })
   $('model-search').addEventListener('input', (e) => {
     state.modelSearch = e.target.value
     if (state.report) renderModels(state.report)
@@ -1473,8 +1576,8 @@ function bindControls() {
     } else {
       sessionPicker.needsRender = true
       render()
-      renderPrices()
     }
+    renderPrices()
     if (!$('note').hidden) {
       $('note').hidden = true
       renderNote()

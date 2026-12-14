@@ -31,12 +31,13 @@ export function priceLine(status) {
   const aText = o?.aliases ? `, ${t(o.aliases === 1 ? 'price.aliasOne' : 'price.aliasMany', { count: o.aliases })}` : ''
   const own = o ? ` · <span title="${esc(o.file)}">+ ${esc(t('price.overrides', { models: mText, aliases: aText }))}</span>` : ''
   const problems = o?.problems?.length ? `<p class="warn">${esc(t('price.overridesProblems', { problems: o.problems.slice(0, 3).join('; '), ellipsis: o.problems.length > 3 ? '…' : '' }))}</p>` : ''
-  const actions = [
+  const copy = `<span class="price-copy">${esc(from)}${own}</span>`
+  const actions = `<span class="price-actions">${[
     `<button class="link-btn" data-price="sync">${esc(t('price.syncBtn'))}</button>`,
     status.canUndo ? `<button class="link-btn" data-price="undo">${esc(t('price.undoBtn'))}</button>` : '',
     status.overlay ? `<button class="link-btn" data-price="reset">${esc(t('price.resetBtn'))}</button>` : '',
-  ].join('')
-  return `<span class="muted">${esc(from)}${own}</span>${actions}${problems}`
+  ].join('')}</span>`
+  return `${copy}${actions}${problems}`
 }
 
 // A row whose sources give exactly the price in use changes nothing, so it is counted, not listed.

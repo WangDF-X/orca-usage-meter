@@ -214,17 +214,23 @@ export function buildWorkspaceReport(records, options = {}) {
     const totals = totalFields(bucket);
     const share = (value) => (totals.total > 0 ? value / totals.total : 0);
     const workspaces = (bucket.workspaces ?? [])
-      .map(({ bucket: entry }) => ({
-        id: entry.id,
-        name: entry.name,
-        kind: entry.kind,
-        branch: entry.branch,
-        path: entry.path,
-        hostId: entry.hostId,
-        archived: entry.archived,
-        ...totalFields(entry),
-        lastAt: Number.isFinite(entry.lastAt) ? new Date(entry.lastAt).toISOString() : null,
-      }))
+      .map(({ bucket: entry }) => {
+        const entryTotals = totalFields(entry);
+        const entryShare = (value) => (entryTotals.total > 0 ? value / entryTotals.total : 0);
+        return {
+          id: entry.id,
+          name: entry.name,
+          kind: entry.kind,
+          branch: entry.branch,
+          path: entry.path,
+          hostId: entry.hostId,
+          archived: entry.archived,
+          ...entryTotals,
+          lastAt: Number.isFinite(entry.lastAt) ? new Date(entry.lastAt).toISOString() : null,
+          daily: dailyRows(entry),
+          models: modelRows(entry, entryShare).slice(0, TOP_MODELS),
+        };
+      })
       .filter((entry) => entry.turns > 0 || !entry.archived)
       .sort((a, b) => b.total - a.total || compareText(a.name, b.name));
     return {

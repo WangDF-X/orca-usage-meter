@@ -12,13 +12,22 @@
   <h1 class="sr-only" data-i18n="hero.title">Usage Meter</h1>
   <header class="dashboard-controls">
     <div class="seg" role="radiogroup" id="dashboard-mode" aria-label="Usage scope" data-i18n-aria-label="dashboard.scope">
-      <button type="button" role="radio" data-dashboard-mode="session" aria-controls="session-panel" aria-checked="true" data-i18n="session.title">Selected session</button>
+      <button type="button" role="radio" data-dashboard-mode="session" aria-controls="session-panel" aria-checked="true" data-i18n="session.tab">Session</button>
       <button type="button" role="radio" data-dashboard-mode="projects" aria-controls="projects-panel" aria-checked="false" tabindex="-1" data-i18n="projects.title">Projects</button>
-      <button type="button" role="radio" data-dashboard-mode="global" aria-controls="global-panel" aria-checked="false" tabindex="-1" data-i18n="hero.global">Global usage</button>
+      <button type="button" role="radio" data-dashboard-mode="global" aria-controls="global-panel" aria-checked="false" tabindex="-1" data-i18n="global.tab">Global</button>
     </div>
     <div class="ctrl-actions">
+      <button type="button" class="price-btn" id="prices-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="prices-pop" title="Prices" data-i18n-title="prices.label" aria-label="Prices" data-i18n-aria-label="prices.label"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 13 20a2 2 0 0 1-2.8 0L4 13.8V4h9.8L20 10.2a2 2 0 0 1 0 2.8Z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg><span class="price-btn-text" data-i18n="prices.label">Prices</span></button>
       <button type="button" class="lang-btn" id="lang-toggle" title="Switch language to 简体中文" data-i18n="lang.toggle" data-i18n-title="lang.toggleTitle">中文</button>
       <button type="button" class="icon-btn" id="refresh" title="Rescan transcripts" aria-label="Rescan transcripts" data-i18n-title="refresh.title" data-i18n-aria-label="refresh.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
+      <div class="popover price-pop" id="prices-pop" role="dialog" aria-labelledby="prices-pop-title" hidden>
+        <div class="price-pop-head">
+          <h3 id="prices-pop-title" data-i18n="prices.label">Prices</h3>
+          <button type="button" class="icon-btn" id="prices-close" aria-label="Close" data-i18n-aria-label="sync.close">✕</button>
+        </div>
+        <section id="prices" class="prices" aria-label="Prices" data-i18n-aria-label="prices.label" hidden></section>
+        <p id="prices-empty" class="muted small" data-i18n="prices.empty">Price status unavailable.</p>
+      </div>
     </div>
   </header>
 
@@ -41,9 +50,6 @@
 
   <section id="usage-toolbar" class="usage-toolbar" hidden>
     <section class="usage-query" aria-label="Usage controls" data-i18n-aria-label="toolbar.label">
-    <div class="query-heading">
-      <p id="updated" class="query-updated muted" aria-live="polite"></p>
-    </div>
     <nav class="controls global-controls" aria-label="Filters" data-i18n-aria-label="filters.label">
       <div class="range-nav" role="radiogroup" aria-label="Range" data-i18n-aria-label="range.label" id="ranges">
         <button type="button" role="radio" data-i18n="range.1d" data-range="1d" aria-checked="false" tabindex="-1">Today</button><button type="button" role="radio" data-i18n="range.7d" data-range="7d" aria-checked="true">7d</button><button type="button" role="radio" data-i18n="range.30d" data-range="30d" aria-checked="false" tabindex="-1">30d</button><button type="button" role="radio" data-i18n="range.90d" data-range="90d" aria-checked="false" tabindex="-1">90d</button><button type="button" role="radio" data-i18n="range.all" data-range="all" aria-checked="false" tabindex="-1">All</button><button type="button" role="radio" data-i18n="range.custom" data-range="custom" aria-checked="false" tabindex="-1" aria-controls="custom-range">Custom</button>
@@ -196,9 +202,6 @@
         <p class="muted global-rhythm-sub" data-i18n="rhythm.sub">When you work in the date range, by weekday and hour.</p>
         <div id="punch" class="scroll-x global-chart-surface"></div>
       </details>
-
-      <section id="prices" class="prices" aria-label="Prices" data-i18n-aria-label="prices.label" hidden></section>
-      <p class="footnote muted" data-i18n="footnote.usage">Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.</p>
     </div>
   </div>
 
@@ -233,6 +236,10 @@
             </section>
           </section>
         </section>
+        <label class="project-workspace-filter" id="project-workspace-filter" for="project-workspace" hidden>
+          <span data-i18n="projects.workspaceFilter">Workspace</span>
+          <select id="project-workspace" aria-label="Workspace" data-i18n-aria-label="projects.workspaceFilter"></select>
+        </label>
       </div>
       <p id="projects-note" class="notice note" role="status" hidden></p>
       <div id="projects-kpis" class="session-kpis" hidden>
@@ -260,6 +267,8 @@
       </details>
     </div>
   </div>
+
+  <p class="footnote muted" data-i18n="footnote.usage">Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.</p>
 
   <dialog id="session-picker" aria-labelledby="session-picker-title">
     <header>
