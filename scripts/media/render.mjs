@@ -225,6 +225,14 @@ shots.push(frame('screenshot-filters', [{ file: demoPanel('filters', { actions: 
 shots.push(frame('screenshot-prices', [{ file: demoPanel('prices', { actions: click('#prices-btn', 900) }), w: 1440, h: 900 }]))
 // 5. Activity calendar and rhythm, light theme.
 shots.push(frame('screenshot-activity', [{ file: demoPanel('activity', { theme: 'light', actions: click('[data-range="90d"]') + click('[data-trend-mode=calendar]', 500) + click('#mix-section summary', 650) + click('#ranking-section summary', 700) + click('#rhythm-toggle', 750) + scrollTo('#trend-section', 900) }), w: 1080, h: 920 }], { bg: 'light' }))
+// Localized copies for the Chinese README.
+shots.push(frame('screenshot-overview-zh', [{ file: demoPanel('overview-zh', { locale: 'zh-CN', actions: click('[data-range="30d"]') }), w: 1440, h: 880 }]))
+shots.push(frame('screenshot-projects-zh', [{ file: demoPanel('projects-zh', { projects: true, locale: 'zh-CN', actions: click('[data-range="30d"]', 700) }), w: 1440, h: 980 }]))
+shots.push(frame('screenshot-project-workspace-zh', [{ file: demoPanel('project-workspace-zh', { projects: true, locale: 'zh-CN', actions: click('[data-range="30d"]', 700) + chooseWorkspace(1050) }), w: 1440, h: 980 }]))
+shots.push(frame('screenshot-cost-zh', [{ file: demoPanel('cost-zh', { locale: 'zh-CN', actions: click('[data-range="30d"]') + click('[data-trend-visible=tokens]', 600) + scrollTo('#trend-section', 1100) }), w: 1120, h: 920 }]))
+shots.push(frame('screenshot-filters-zh', [{ file: demoPanel('filters-zh', { locale: 'zh-CN', actions: click('[data-scope=worktrees]') + click('#filters-btn', 700) }), w: 1440, h: 880 }]))
+shots.push(frame('screenshot-prices-zh', [{ file: demoPanel('prices-zh', { locale: 'zh-CN', actions: click('#prices-btn', 900) }), w: 1440, h: 900 }]))
+shots.push(frame('screenshot-activity-zh', [{ file: demoPanel('activity-zh', { theme: 'light', locale: 'zh-CN', actions: click('[data-range="90d"]') + click('[data-trend-mode=calendar]', 500) + click('#mix-section summary', 650) + click('#ranking-section summary', 700) + click('#rhythm-toggle', 750) + scrollTo('#trend-section', 900) }), w: 1080, h: 920 }], { bg: 'light' }))
 // 6. Both sidebar views at the same time of day, localized for each README.
 for (const [suffix, locale] of [['', 'en'], ['-zh', 'zh-CN']]) {
   const hour = 14
