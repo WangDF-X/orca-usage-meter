@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "usage-meter",
   "name": "Usage Meter",
-  "version": "1.2.1",
+  "version": "1.0.0",
   "execution": "trusted-worker",
-  "description": "Track tokens, context usage and estimated API costs for Claude Code, Codex, OpenCode and Antigravity CLI. Inspect a session or compare usage by day, project, model and machine. Reads local records and optional SSH sources.",
+  "description": "Track tokens, context usage and estimated API costs for Claude Code, Codex, OpenCode and Antigravity CLI. Inspect a session or compare usage by day, project, workspace, model and machine. Reads local records and optional SSH sources.",
   "author": {
     "name": "WangDF-X",
     "url": "https://github.com/WangDF-X"
@@ -128,7 +128,7 @@
   "screenshots": [
     {
       "path": "images/screenshot-sidebar.png",
-      "alt": "Selected session and Global usage side by side in dark and light themes",
+      "alt": "Session and Global usage side by side in dark and light themes",
       "caption": "Inspect one session or switch to global usage in the sidebar"
     },
     {
@@ -138,18 +138,18 @@
     },
     {
       "path": "images/screenshot-projects.png",
-      "alt": "Projects view following the current Orca project, with a date range selector, daily trend and each workspace's usage",
+      "alt": "Projects view following the current Orca project, with a date range selector, workspace filter, daily trend and each workspace's usage",
       "caption": "Follow the current Orca project and break its usage down by workspace"
     },
     {
-      "path": "images/screenshot-cost.png",
-      "alt": "Daily cost curve, token mix, agents and model ranking",
-      "caption": "Isolate the cost curve and compare models"
+      "path": "images/screenshot-project-workspace.png",
+      "alt": "Projects view filtered to one workspace, with scoped KPIs, daily trend and a highlighted workspace row",
+      "caption": "Focus one worktree or folder inside the project"
     },
     {
-      "path": "images/screenshot-filters.png",
-      "alt": "Filters for worktrees, agents, models and machines",
-      "caption": "Narrow the report to the sessions you want"
+      "path": "images/screenshot-prices.png",
+      "alt": "Prices popover showing the current price source and a Sync prices action",
+      "caption": "Check or sync public API prices from the report"
     },
     {
       "path": "images/screenshot-activity.png",

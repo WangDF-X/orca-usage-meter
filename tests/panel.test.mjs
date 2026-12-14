@@ -62,8 +62,8 @@ function sampleProjects(range = '7d') {
         models: [{ model: 'claude-opus-5-5', provider: 'claude', ...totals(800_000, 8, 2, 12), share: 1 }],
         agents: [{ provider: 'claude', ...totals(800_000, 8, 2, 12), share: 1 }],
         workspaces: [
-          { id: 'w1', name: 'main', kind: 'worktree', branch: 'main', path: '/work/a', hostId: 'local', archived: false, ...totals(500_000, 5, 1, 8), lastAt: '2026-11-03T09:00:00.000Z' },
-          { id: 'w2', name: 'feat-x', kind: 'worktree', branch: 'feat/x', path: '/work/b', hostId: 'local', archived: true, ...totals(300_000, 3, 1, 4), lastAt: '2026-11-01T09:00:00.000Z' },
+          { id: 'w1', name: 'main', kind: 'worktree', branch: 'main', path: '/work/a', hostId: 'local', archived: false, ...totals(500_000, 5, 1, 8), lastAt: '2026-11-03T09:00:00.000Z', daily: daily([0, 50_000, 80_000, 0, 120_000, 100_000, 150_000]), models: [{ model: 'claude-opus-5-5', provider: 'claude', ...totals(500_000, 5, 1, 8), share: 1 }] },
+          { id: 'w2', name: 'feat-x', kind: 'worktree', branch: 'feat/x', path: '/work/b', hostId: 'local', archived: true, ...totals(300_000, 3, 1, 4), lastAt: '2026-11-01T09:00:00.000Z', daily: daily([0, 30_000, 40_000, 0, 80_000, 60_000, 90_000]), models: [{ model: 'claude-opus-5-5', provider: 'claude', ...totals(300_000, 3, 1, 4), share: 1 }] },
         ],
         workspaceCount: 2, archivedWorkspaceCount: 1,
       },
@@ -72,7 +72,7 @@ function sampleProjects(range = '7d') {
         ...totals(200_000, 2.5, 1, 4), lastAt: '2026-11-02T09:00:00.000Z', daily: daily([0, 0, 0, 50_000, 0, 150_000, 0]),
         models: [{ model: 'gpt-5-codex', provider: 'codex', ...totals(200_000, 2.5, 1, 4), share: 1 }],
         agents: [{ provider: 'codex', ...totals(200_000, 2.5, 1, 4), share: 1 }],
-        workspaces: [{ id: 'w3', name: 'site', kind: 'folder', branch: null, path: '/work/site', hostId: 'local', archived: false, ...totals(200_000, 2.5, 1, 4), lastAt: '2026-11-02T09:00:00.000Z' }],
+        workspaces: [{ id: 'w3', name: 'site', kind: 'folder', branch: null, path: '/work/site', hostId: 'local', archived: false, ...totals(200_000, 2.5, 1, 4), lastAt: '2026-11-02T09:00:00.000Z', daily: daily([0, 0, 0, 50_000, 0, 150_000, 0]), models: [{ model: 'gpt-5-codex', provider: 'codex', ...totals(200_000, 2.5, 1, 4), share: 1 }] }],
         workspaceCount: 1, archivedWorkspaceCount: 0,
       },
     ],
@@ -126,6 +126,11 @@ test('both scopes share animated statistics and global usage has no measure swit
   assert.doesNotMatch(html, /id="range-label"/)
   assert.match(html, /class="range-nav" role="radiogroup" aria-label="Range"/)
   assert.match(html, /data-i18n="toolbar.filterConditions"/)
+  assert.match(html, /data-i18n="session.tab"/, 'the session tab uses its short label')
+  assert.match(html, /id="prices-pop"/, 'price updates live in the header popover')
+  assert.ok(html.indexOf('id="prices"') < html.indexOf('id="session-panel"'), 'the price line sits in the top controls')
+  assert.ok(html.indexOf('class="footnote muted"') > html.indexOf('id="projects-panel"'), 'the source note follows all three views')
+  assert.doesNotMatch(html.slice(html.indexOf('id="global-panel"'), html.indexOf('id="projects-panel"')), /id="prices"|class="footnote/, 'prices and the source note are not buried in Global usage')
   const modes = [...html.matchAll(/data-dashboard-mode="(\w+)"/g)].map((m) => m[1])
   assert.deepEqual(modes, ['session', 'projects', 'global'], 'Projects sits between the session and global views')
   assert.match(html, /class="range-nav"/)
@@ -139,7 +144,6 @@ test('both scopes share animated statistics and global usage has no measure swit
   const queryStyle = css.match(/\.usage-query \{([^}]+)\}/)[1]
   assert.doesNotMatch(queryStyle, /background|border|padding/, 'controls are not a separate visual card')
   assert.match(css, /\.query-actions \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/, 'source controls must not reserve a phantom flex-wrap row')
-  assert.ok(html.indexOf('id="updated"') < html.indexOf('id="kpis"'))
   assert.equal(html.match(/class="usage-hero"/g).length, 3)
   assert.match(html, /id="session-banner" aria-hidden="true"/)
   assert.match(html, /id="banner" aria-hidden="true"/)
@@ -188,7 +192,6 @@ test('the global panel requests a report on first use and defers folded sections
   assert.match(get('daily').innerHTML, /class="token-area"/)
   assert.match(get('daily').innerHTML, /class="cost-line"/)
   assert.match(get('daily-sub').textContent, /Left: Tokens · Right: Cost/)
-  assert.match(get('updated').textContent, /Updated .* · .+/)
   assert.match(get('providers').innerHTML, /Codex/)
   assert.equal(get('content').hidden, false)
   assert.match(get('hosts').innerHTML, /devbox/)
@@ -255,6 +258,22 @@ async function mountPanel(makeReport = (input) => sampleReport(input.range, inpu
   return { calls, prices, get, click, settle, viewport, events, pluginEvents }
 }
 
+test('the header price button opens the price popover on the session view', async () => {
+  const status = () => ({ version: 'v', asOf: '2026-11-11', overlay: null, canUndo: false, overrides: null })
+  const { get, settle, prices } = await mountPanel(undefined, undefined, () => ({ selected: null }), undefined, status)
+  assert.deepEqual(prices, [])
+  get('prices-btn').listeners.click()
+  await settle()
+  assert.equal(get('prices-pop').hidden, false)
+  assert.equal(get('prices-btn').getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(prices, ['prices.status'])
+  assert.equal(get('prices').hidden, false)
+  assert.match(get('prices').innerHTML, /2026-11-11/)
+  get('prices-close').listeners.click()
+  assert.equal(get('prices-pop').hidden, true)
+  assert.equal(get('prices-btn').getAttribute('aria-expanded'), 'false')
+})
+
 test('restore, search, refresh and background updates request only the data needed by the visible scope', async () => {
   const key = 'saved-session'
   const { calls, prices, click, get, settle, pluginEvents } = await mountPanel(undefined, undefined, () => ({ selected: null }), key)
@@ -300,7 +319,8 @@ test('late price metadata, price events and local overrides refresh the price li
   click('dashboard-mode', { dashboardMode: 'session' })
   pending.shift()({ version, asOf: '2026-10-01' })
   await settle()
-  assert.equal(get('prices').writes, 0)
+  assert.ok(get('prices').writes > 0, 'the header price line updates even while the session view is open')
+  assert.match(get('prices').innerHTML, /2026-10-01/)
   click('dashboard-mode', { dashboardMode: 'global' })
   assert.match(get('prices').innerHTML, /2026-10-01/)
   assert.equal(get('daily').writes, 1, 'late prices alone do not redraw the report')
@@ -937,6 +957,58 @@ test('the project range refreshes the cards, daily average and active-day summar
   await settle()
   assert.match(get('project-primary').innerHTML, /200k/)
 })
+
+test('the project workspace filter scopes the cards and keeps the workspace list available', async () => {
+  const { get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => {
+    const report = sampleProjects()
+    report.focused = { workspaceId: 'w1', branch: 'main', displayName: 'main', projectId: 'p1', path: '/work/a' }
+    return report
+  })
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(get('project-workspace-filter').hidden, false)
+  assert.match(get('project-workspace').innerHTML, /All workspaces/)
+  assert.match(get('project-primary').innerHTML, /800k/)
+  assert.match(get('project-meta').innerHTML, /2 workspaces/)
+
+  get('project-workspace').value = 'w1'
+  get('project-workspace').listeners.change({ target: { value: 'w1' } })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /500k/)
+  assert.match(get('project-secondary').innerHTML, /1 \/ 8/)
+  assert.match(get('project-meta').innerHTML, /main/)
+  assert.match(get('project-workspaces').innerHTML, /is-selected/)
+  assert.match(get('project-models').innerHTML, /claude-opus-5-5/)
+
+  get('project-workspaces').listeners.click({ target: { closest: () => ({ dataset: { workspaceId: 'w2' } }) } })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /300k/)
+  assert.match(get('project-meta').innerHTML, /feat-x/)
+  get('project-workspaces').listeners.click({ target: { closest: () => ({ dataset: { workspaceId: 'w2' } }) } })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /800k/, 'clicking the selected workspace returns to all')
+
+  get('project-workspace').value = 'all'
+  get('project-workspace').listeners.change({ target: { value: 'all' } })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /800k/)
+  assert.doesNotMatch(get('project-workspaces').innerHTML, /is-selected/)
+})
+
+test('the workspace filter still exposes a project with one workspace', async () => {
+  const { get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => sampleProjects())
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(get('project-workspace-filter').hidden, false)
+  assert.match(get('project-workspace').innerHTML, /All workspaces/)
+  assert.match(get('project-workspace').innerHTML, /site/)
+  get('project-workspace').value = 'w3'
+  get('project-workspace').listeners.change({ target: { value: 'w3' } })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /200k/)
+  assert.match(get('project-meta').innerHTML, /site/)
+})
+
 
 test('the project page requests a custom date range and keeps the range controls open', async () => {
   const { calls, get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => sampleProjects())
