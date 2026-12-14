@@ -282,16 +282,16 @@ function niceMax(v) {
 }
 
 // Smoothed area per provider over days. series: [{ provider, daily: [{ day, total, costUsd }] }]
-export function areaTrend(series, { metric = 'total', width = 420, height = 200, fmt = compact, axisFmt = fmt, id = 'tr' } = {}) {
-  const label = t('chart.dailyTrendByProvider')
+export function areaTrend(series, { metric = 'total', width = 420, height = 200, fmt = compact, axisFmt = fmt, id = 'tr', label = t('chart.dailyTrendByProvider'), rowLabel = null } = {}) {
   const live = (series || []).filter((s) => s.daily?.length)
   if (!live.length) return empty(width, height, label)
   const days = live[0].daily.map((d) => d.day)
   const withWeekday = days.length <= 14
-  const left = 40
+  const left = 44
+  const right = 30
   const top = 8
   const bottom = withWeekday ? 32 : 20
-  const plotW = width - left
+  const plotW = width - left - right
   const plotH = height - top - bottom
   const rawMax = Math.max(0, ...live.flatMap((s) => s.daily.map((d) => Number(d[metric]) || 0)))
   if (rawMax <= 0) return empty(width, height, label)
@@ -319,17 +319,17 @@ export function areaTrend(series, { metric = 'total', width = 420, height = 200,
   // Hover columns: one per day, crosshair + every provider's value.
   const col = days.length > 1 ? plotW / (days.length - 1) : plotW
   days.forEach((day, j) => {
-    const rows = live.map((s) => [PROVIDER_LABELS[s.provider] ?? s.provider, fmt(Number(s.daily[j]?.[metric]) || 0)])
+    const rows = live.map((s) => [rowLabel ?? PROVIDER_LABELS[s.provider] ?? s.provider, fmt(Number(s.daily[j]?.[metric]) || 0)])
     const tip = esc(JSON.stringify({ title: shortDay(day), rows }))
     const cx = x(j)
     body += `<g class="mark xhair" data-tip="${tip}"><rect x="${Math.max(left, cx - col / 2)}" y="${top}" width="${col}" height="${plotH}" class="hit"/><line x1="${cx}" x2="${cx}" y1="${top}" y2="${top + plotH}" class="xline"/>`
     live.forEach((s, i) => { body += `<circle cx="${cx}" cy="${y(Number(s.daily[j]?.[metric]) || 0).toFixed(1)}" r="3.5" class="xdot" fill="${providerColor(s.provider, i)}"/>` })
     body += `</g>`
   })
-  // Points run edge to edge, so the first and last labels hug the edges; the rest are centred.
-  for (const j of dayTicks(days.length, days.length > 1 ? plotW / (days.length - 1) : plotW)) {
-    const anchor = days.length > 1 && j === 0 ? 'start' : days.length > 1 && j === days.length - 1 ? 'end' : 'middle'
-    body += dayLabel(days[j], x(j).toFixed(1), top + plotH + 14, anchor, withWeekday)
+  // Centred labels keep the gaps even. A wider minimum in Chinese stops "12月8日" from running
+  // into its neighbour on a narrow sidebar; the right margin keeps the last label inside the SVG.
+  for (const j of dayTicks(days.length, days.length > 1 ? plotW / (days.length - 1) : plotW, getLocale() === 'zh-CN' ? 80 : 56)) {
+    body += dayLabel(days[j], x(j).toFixed(1), top + plotH + 14, 'middle', withWeekday)
   }
   return svg(width, height, `<defs>${defs}</defs>${body}`, label)
 }
@@ -412,7 +412,7 @@ export function usageCostTrend(daily, { series = [], width = 420, height = 240, 
     body += '</g>'
   })
   // Both axes already have a gutter, so centre even the outer dates to avoid crowding their neighbours.
-  for (const i of dayTicks(daily.length, slot, getLocale() === 'zh-CN' ? 52 : 46)) {
+  for (const i of dayTicks(daily.length, slot, getLocale() === 'zh-CN' ? 80 : 56)) {
     body += dayLabel(daily[i].day, x(i), base + 14, 'middle', daily.length <= 14)
   }
   return svg(width, height, body, label)

@@ -2,11 +2,14 @@
 // settings and workspace hooks. This is the only file that knows Orca and the core together.
 // Every hook is best-effort: failures go to orca.log and never take the worker down.
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import fsp from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import { compact } from './core/format.mjs';
 import { buildReport, todayUsage } from './core/report.mjs';
+import { buildWorkspaceReport, usableWorkspacePath } from './core/workspaces.mjs';
+
 import { normalizeQuery } from './core/query.mjs';
 import { createRecordStore } from './core/record-store.mjs';
 import { createSessionIndex, searchSessionChoices, sessionKey } from './core/sessions.mjs';
@@ -25,6 +28,8 @@ const POLL_MS = 60_000;
 // The panel waits this long at most for SSH hosts. A host still running then is reported as loading.
 const SSH_WAIT_MS = 1_500;
 const WORKSPACE_TTL_MS = 30_000;
+const WORKSPACE_HISTORY_MAX = 500;
+const METADATA_FIELDS = ['id', 'kind', 'name', 'project', 'projectId', 'branch', 'hostId'];
 const STATUS_ID = 'today';
 // A full GC follows SETTLE_MS after a pass this long.
 const HEAVY_MS = 1_000;
@@ -43,6 +48,7 @@ export default function activate(orca) {
     home,
     sshCacheDir: dir,
     priceDir: dir,
+    workspaceFile: join(dir, 'workspaces-v1.json'),
   });
 }
 
@@ -85,6 +91,7 @@ export function startWorker(orca, scanner, {
   agentSettleMs = 2_500,
   build = buildReport,
   priceDir,
+  workspaceFile = null,
   priceBook = createPriceBook({
     dir: priceDir,
     fetch: globalThis.fetch,
@@ -95,7 +102,10 @@ export function startWorker(orca, scanner, {
   let cache = { records: null, day: null, reports: new Map() };
   let lastPollDay = localDayKey(now());
   let store = null; // local files and SSH files together, once an SSH host has records
-  let workspaces = null; // { at, roots } from workspace.list
+  let workspaceCache = null; // { at, rows, truncated, error } from workspace.list plus the saved history
+  let workspaceRefresh = null; // in-flight workspace.list read
+  let workspaceHistory = null; // Promise of the saved rows, loaded once
+  let workspaceSave = Promise.resolve();
   let sessionFiles = null; // enabled local source tables, before global dedupe
   let sessionFolders = [];
   let sessionIndex;
@@ -127,6 +137,7 @@ export function startWorker(orca, scanner, {
   // Refresh rescans every source now. Each keeps its per-file cache, so only changed files are read.
   orca.panels.handle('usage.refresh', (input) => track(async () => answer(parseReportInput(input, now()), { force: true })));
   orca.panels.handle('usage.sessions', (input) => track(async () => selectedSessions(parseSessionsInput(input))));
+  orca.panels.handle('usage.projects', (input) => track(async () => projectAnswer(parseProjectInput(input, now()))));
 
   orca.panels.handle('sources.toggle', (input) => track(async () => toggleSource(parseToggleInput(input))));
 
@@ -223,6 +234,60 @@ export function startWorker(orca, scanner, {
     };
   }
 
+  // One request for the project page: the same scan, settings and filters as a report, plus the
+  // workspaces Orca lists (and the ones it listed before, so deleted worktrees keep their history).
+  async function projectAnswer({ refresh, ...query }) {
+    const [gathered, catalog, listing] = await Promise.all([
+      gather({ force: Boolean(refresh), detach: false }),
+      priceBook.catalog(),
+      workspaceTable({ allowStale: true }),
+    ]);
+    // The project page only reports projects; unmatched usage is not part of the reply.
+    const { unattributed: _unmatched, ...report } = buildWorkspaceReport(gathered.records, {
+      ...query,
+      now: now(),
+      catalog,
+      workspaces: listing.rows,
+      caseInsensitive: platform === 'win32',
+    });
+    const focused = await focusedWorkspace(listing.rows);
+    return {
+      ...report,
+      sources: gathered.statuses,
+      workspaceError: listing.error,
+      workspacesTruncated: listing.truncated,
+      focused,
+    };
+  }
+
+  // The focused Orca workspace, mapped to the workspace.list row it belongs to. `workspaceId` is the
+  // same id workspace.list uses, so the id match is authoritative; branch and display name are only a
+  // fallback for older Orca versions.
+  async function focusedWorkspace(rows) {
+    let context;
+    try {
+      context = await withTimeout(orca.host.call('workspace.readContext'), 1_500, 'workspace.readContext');
+    } catch {
+      return null;
+    }
+    if (!context || typeof context !== 'object') return null;
+    const workspaceId = typeof context.workspaceId === 'string' ? context.workspaceId : null;
+    const branch = typeof context.branch === 'string' ? context.branch : null;
+    const displayName = typeof context.displayName === 'string' ? context.displayName : null;
+    const row = (workspaceId ? rows.find((workspace) => workspace.id === workspaceId) : null)
+      ?? rows.find((workspace) => workspace.branch && workspace.branch === branch
+        && (!displayName || workspace.name === displayName || lastPathSegment(workspace.path) === displayName))
+      ?? (branch ? rows.find((workspace) => workspace.branch === branch) : null);
+    if (!row) return { workspaceId, branch, displayName, projectId: null, path: null };
+    return {
+      workspaceId: workspaceId ?? row.id,
+      branch: row.branch ?? branch,
+      displayName: displayName ?? row.name,
+      projectId: row.projectId ?? null,
+      path: row.path,
+    };
+  }
+
   // Orca can name open agents in the focused workspace. Historical records stay searchable by
   // metadata from the source tables, even on hosts where the agent roster is unavailable.
   function openSessionTitles(refresh) {
@@ -266,23 +331,117 @@ export function startWorker(orca, scanner, {
     return report;
   }
 
-  // 'worktrees' keeps the records whose cwd is under a worktree Orca lists. When that list can't be
-  // read, the report is built unscoped and says why.
+  // 'worktrees' keeps the records whose cwd is under a worktree Orca lists (or listed before).
+  // When that list can't be read, the report is built unscoped and says why.
   async function scopeFor(scope) {
     if (scope !== 'worktrees') return {};
-    try {
-      return { scope: { roots: await worktreeRoots(), caseInsensitive: platform === 'win32' } };
-    } catch (error) {
-      return { scopeError: `Worktree scope unavailable: ${shortMessage(error)}` };
-    }
+    const table = await workspaceTable();
+    if (table.error) return { scopeError: `Worktree scope unavailable: ${table.error}` };
+    return {
+      scope: {
+        roots: table.rows.filter((workspace) => workspace.kind === 'worktree').map((workspace) => workspace.path),
+        caseInsensitive: platform === 'win32',
+      },
+    };
   }
 
-  async function worktreeRoots() {
+  // The workspace list changes rarely. A stale copy answers the project page immediately while it is
+  // refreshed in the background; the scope filter waits for the fresh list. On failure the last saved
+  // list still answers, and the caller shows that it may be out of date.
+  async function workspaceTable({ allowStale = false } = {}) {
     const at = now().getTime();
-    if (workspaces && at - workspaces.at < WORKSPACE_TTL_MS) return workspaces.roots;
-    const roots = worktreeRootsOf(await orca.host.call('workspace.list'));
-    workspaces = { at, roots };
-    return roots;
+    if (workspaceCache && at - workspaceCache.at < WORKSPACE_TTL_MS) return workspaceCache;
+    if (allowStale && workspaceCache) {
+      refreshWorkspaceTable().catch(() => {});
+      return workspaceCache;
+    }
+    if (workspaceRefresh) return workspaceRefresh;
+    return refreshWorkspaceTable();
+  }
+
+  function refreshWorkspaceTable() {
+    if (!workspaceRefresh) workspaceRefresh = readWorkspaceTable().finally(() => { workspaceRefresh = null; });
+    return workspaceRefresh;
+  }
+
+  async function readWorkspaceTable() {
+    const at = now().getTime();
+    let rows = [];
+    let truncated = false;
+    let error = null;
+    try {
+      const reply = await withTimeout(orca.host.call('workspace.list'), 2_000, 'workspace.list');
+      rows = workspaceRowsOf(reply, platform);
+      truncated = reply?.truncated === true;
+    } catch (failure) {
+      error = shortMessage(failure);
+    }
+    const saved = await savedWorkspaces();
+    if (error) {
+      if (workspaceCache) {
+        workspaceCache = { ...workspaceCache, at, error };
+        return workspaceCache;
+      }
+      workspaceCache = { at, rows: saved, truncated: false, error };
+      return workspaceCache;
+    }
+    const current = new Set(rows.map((row) => workspacePathKey(row.path, platform)));
+    const archived = saved
+      .filter((row) => !current.has(workspacePathKey(row.path, platform)))
+      .map((row) => ({ ...row, archived: true }));
+    workspaceCache = { at, rows: [...rows, ...archived], truncated, error: null };
+    rememberWorkspaces(rows, saved);
+    return workspaceCache;
+  }
+
+  // The saved list is a plain path -> workspace map. A path seen before keeps its last name, branch
+  // and project, so removing the worktree in Orca does not move its old usage into Unattributed.
+  async function savedWorkspaces() {
+    if (!workspaceFile) return [];
+    workspaceHistory ??= fsp.readFile(workspaceFile, 'utf8')
+      .then((text) => {
+        const parsed = JSON.parse(text);
+        if (!Array.isArray(parsed?.workspaces)) return [];
+        return parsed.workspaces.filter(validSavedWorkspace).map((row) => ({
+          id: row.id,
+          path: row.path,
+          kind: row.kind === 'folder' ? 'folder' : 'worktree',
+          name: typeof row.name === 'string' ? row.name : lastPathSegment(row.path),
+          project: typeof row.project === 'string' ? row.project : null,
+          projectId: typeof row.projectId === 'string' ? row.projectId : null,
+          branch: typeof row.branch === 'string' ? row.branch : null,
+          hostId: typeof row.hostId === 'string' ? row.hostId : null,
+          seenAt: Number.isFinite(row.seenAt) ? row.seenAt : 0,
+        }));
+      })
+      .catch(() => []);
+    return workspaceHistory;
+  }
+
+  function rememberWorkspaces(rows, saved) {
+    if (!workspaceFile) return;
+    const merged = new Map(saved.map((row) => [workspacePathKey(row.path, platform), row]));
+    let changed = false;
+    const seenAt = now().getTime();
+    for (const row of rows) {
+      const key = workspacePathKey(row.path, platform);
+      const previous = merged.get(key);
+      if (!previous || METADATA_FIELDS.some((field) => previous[field] !== row[field])) changed = true;
+      merged.set(key, { ...row, seenAt });
+    }
+    if (!changed) return;
+    const list = [...merged.values()]
+      .sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0))
+      .slice(0, WORKSPACE_HISTORY_MAX);
+    workspaceHistory = Promise.resolve(list);
+    workspaceSave = workspaceSave
+      .then(async () => {
+        await fsp.mkdir(dirname(workspaceFile), { recursive: true });
+        const temp = `${workspaceFile}.tmp`;
+        await fsp.writeFile(temp, JSON.stringify({ v: 1, workspaces: list }));
+        await fsp.rename(temp, workspaceFile);
+      })
+      .catch((failure) => warnOnce(`workspace history was not saved: ${shortMessage(failure)}`));
   }
 
   // Reads the settings. A failed read logs once and keeps the last settings that were read, so a
@@ -587,6 +746,27 @@ export function startWorker(orca, scanner, {
     orca.log(`Usage Meter: agent events unavailable: ${error?.message ?? error}`);
   }
 
+  // Switching workspaces in Orca changes which project the Projects page should follow. Terminal
+  // churn inside the same workspace is ignored, and the panel decides whether it is following.
+  let focusedWorkspaceId = null;
+  let focusSubscription = null;
+  try {
+    focusSubscription = orca.events?.on?.('workspace.changed', (event) => {
+      const context = event?.context
+      const id = typeof context?.workspaceId === 'string'
+        ? context.workspaceId
+        : context ? `${context.branch ?? ''}\u0000${context.displayName ?? ''}` : null
+      if (id === focusedWorkspaceId) return
+      focusedWorkspaceId = id
+      // Only a workspace the cached list does not know needs a fresh read; ordinary focus changes
+      // must not cost another workspace.list round trip.
+      if (!workspaceCache?.rows.some((workspace) => workspace.id === id)) workspaceCache = null
+      notify('usage.focus', { workspaceId: id, generatedAt: now().toISOString() })
+    }) ?? null
+  } catch (error) {
+    orca.log(`Usage Meter: workspace focus events unavailable: ${error?.message ?? error}`);
+  }
+
   // The next poll is scheduled only after this one settles, so polls never overlap each other.
   async function tick() {
     pending = poll();
@@ -617,6 +797,7 @@ export function startWorker(orca, scanner, {
       clearTimeout(agentTimer);
       clearTimeout(gcTimer);
       agentSubscription?.dispose?.();
+      focusSubscription?.dispose?.();
       await agentRun;
       clearTimeout(timer);
       timer = null;
@@ -628,6 +809,7 @@ export function startWorker(orca, scanner, {
       } catch (error) {
         orca.log(`Usage Meter: cache flush failed: ${error?.message ?? error}`);
       }
+      await workspaceSave;
       for (const [host, entry] of [...sources]) closeSource(host, entry.source);
       sources.clear();
       await Promise.allSettled([...closing]);
@@ -666,13 +848,58 @@ function waitUpTo(promises, ms) {
   });
 }
 
-// Paths of the worktrees in a workspace.list reply, which is { workspaces: [{ kind, path, ... }] }.
-function worktreeRootsOf(reply) {
+// A host call that never answers must not hold a panel request open. The timer is unref'd so an
+// idle worker can still exit.
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// Rows of a workspace.list reply, which is { workspaces: [{ id, kind, path, name, project, ... }] }.
+function workspaceRowsOf(reply, platform) {
   if (!Array.isArray(reply?.workspaces)) throw new Error('unexpected workspace.list reply');
-  return reply.workspaces
-    // A root of '/' (or a bare drive) would match every session, so only real folders count.
-    .filter((workspace) => workspace?.kind === 'worktree' && typeof workspace.path === 'string' && workspace.path.replace(/[\\/]+$/, '').replace(/^[A-Za-z]:$/, '') !== '')
-    .map((workspace) => workspace.path);
+  const byPath = new Map();
+  for (const row of reply.workspaces) {
+    if (!row || typeof row.path !== 'string' || !usableWorkspacePath(row.path)) continue;
+    const key = workspacePathKey(row.path, platform);
+    if (byPath.has(key)) continue;
+    byPath.set(key, {
+      id: typeof row.id === 'string' && row.id ? row.id : row.path,
+      path: row.path,
+      kind: row.kind === 'folder' ? 'folder' : 'worktree',
+      name: typeof row.name === 'string' && row.name.trim() ? row.name : lastPathSegment(row.path),
+      project: typeof row.project === 'string' && row.project.trim() ? row.project : null,
+      projectId: typeof row.projectId === 'string' && row.projectId ? row.projectId : null,
+      branch: typeof row.branch === 'string' && row.branch ? row.branch : null,
+      hostId: typeof row.hostId === 'string' && row.hostId ? row.hostId : null,
+    });
+  }
+  return [...byPath.values()];
+}
+
+function validSavedWorkspace(row) {
+  return Boolean(
+    row
+    && typeof row === 'object'
+    && typeof row.id === 'string'
+    && row.id !== ''
+    && typeof row.path === 'string'
+    && usableWorkspacePath(row.path),
+  );
+}
+
+function lastPathSegment(path) {
+  return String(path).split(/[\\/]/).filter(Boolean).at(-1) ?? String(path);
+}
+
+// Windows folds case; elsewhere a case-only difference is a different folder.
+function workspacePathKey(path, platform) {
+  const slashed = String(path ?? '').replaceAll('\\', '/').replace(/\/+$/, '');
+  return platform === 'win32' ? slashed.toLowerCase() : slashed;
 }
 
 // Expands a leading '~' (alone, or before a separator) to the home dir. Other values pass through.
@@ -718,6 +945,37 @@ function parseReportInput(input, at = new Date()) {
       throw invalidParams('hosts must be an array of non-empty strings');
     }
     out.hosts = body.hosts;
+  }
+  return out;
+}
+
+function parseProjectInput(input, at = new Date()) {
+  const body = input === undefined ? {} : input;
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw invalidParams('usage.projects input must be an object');
+  }
+  let query;
+  try {
+    query = normalizeQuery(body, at);
+  } catch (error) {
+    throw invalidParams(error.message);
+  }
+  const out = { ...query };
+  if (body.providers !== undefined) {
+    if (!Array.isArray(body.providers) || !body.providers.every((p) => typeof p === 'string')) {
+      throw invalidParams('providers must be an array of strings');
+    }
+    out.providers = body.providers;
+  }
+  if (body.hosts !== undefined) {
+    if (!Array.isArray(body.hosts) || !body.hosts.every((host) => typeof host === 'string' && host !== '')) {
+      throw invalidParams('hosts must be an array of non-empty strings');
+    }
+    out.hosts = body.hosts;
+  }
+  if (body.refresh !== undefined) {
+    if (typeof body.refresh !== 'boolean') throw invalidParams('refresh must be a boolean');
+    out.refresh = body.refresh;
   }
   return out;
 }

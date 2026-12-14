@@ -37,20 +37,44 @@ execFileSync(process.execPath, [join(root, 'scripts', 'build.mjs')], { stdio: 'i
 const panel = readFileSync(join(root, 'panel', 'index.html'), 'utf8')
 const flatten = (src) => src.replace(/^import [^\n]*\n/gm, '').replace(/^export \{[^\n]*\n/gm, '').replace(/^export (?=(const|function|let|class) )/gm, '')
 // Each module runs in its own scope so same-named helpers don't clash; imports read earlier modules. Order matters.
-const CORE = ['bands', 'price-sources', 'catalog-data', 'catalog', 'pricing', 'time', 'table', 'query', 'filters', 'report']
+const CORE = ['bands', 'price-sources', 'catalog-data', 'catalog', 'pricing', 'time', 'table', 'query', 'filters', 'report', 'workspaces']
 const core = CORE.map((name) => {
   const src = readFileSync(join(root, 'src', 'core', `${name}.mjs`), 'utf8')
   const imports = [...src.matchAll(/^import \{([^}]*)\} from '\.\/([\w-]+)\.mjs';?$/gm)].map(([, names, from]) => `const {${names}} = __m[${JSON.stringify(from)}];`)
   const exported = [...src.matchAll(/^export (?:async )?(?:const|function|let|class) (\w+)/gm)].map((m) => m[1])
   for (const m of src.matchAll(/^export \{([^}]*)\}/gm)) exported.push(...m[1].split(',').map((x) => x.trim()).filter(Boolean))
   return `__m[${JSON.stringify(name)}] = (() => {\n${imports.join('\n')}\n${flatten(src)}\nreturn { ${[...new Set(exported)].join(', ')} };\n})();`
-}).join('\n') + '\nconst { buildReport } = __m.report;'
+}).join('\n') + '\nconst { buildReport } = __m.report;\nconst { buildWorkspaceReport } = __m.workspaces;'
 
 const NOW = new Date(2026, 10, 3, 17, 40)
 const records = demoRecords(NOW)
+// One workspace per recorded working directory: the demo project folder, plus the Orca worktree
+// for the projects that use one. Three roots are marked archived, as a removed worktree would be.
+const demoWorkspaces = (() => {
+  const seen = new Map()
+  for (const record of records) if (record.cwd && record.project) seen.set(`${record.project}\n${record.cwd}`, record)
+  return [...seen.values()].map((record, i) => {
+    const worktree = record.cwd.includes('/.orca/worktrees/')
+    return {
+      id: `w-${i}`,
+      kind: worktree ? 'worktree' : 'folder',
+      name: worktree ? record.project : `${record.project} main`,
+      path: record.cwd,
+      branch: worktree ? 'feature/current' : 'main',
+      project: record.project,
+      projectId: `p-${record.project}`,
+      hostId: 'local',
+      archived: !worktree && ['atlas-web', 'billing-api', 'design-system'].includes(record.project),
+    }
+  })
+})()
+const demoFocus = (() => {
+  const row = demoWorkspaces.find((workspace) => workspace.project === 'billing-api' && !workspace.archived) ?? demoWorkspaces.find((workspace) => !workspace.archived)
+  return row ? { workspaceId: row.id, branch: row.branch, displayName: row.name, projectId: row.projectId, path: row.path } : null
+})()
 
 // The panel page, with a stand-in for the worker that runs the real buildReport over demo data.
-function demoPanel(name, { theme = 'dark', actions = '', session = false, locale = 'en', hour = 22 } = {}) {
+function demoPanel(name, { theme = 'dark', actions = '', session = false, projects = false, locale = 'en', hour = 22 } = {}) {
   const shim = `<script>(() => {
 const __m = {};
 ${core}
@@ -59,6 +83,10 @@ const NOW = new Date(${NOW.getTime()});
 const ROOTS = ${JSON.stringify(DEMO_WORKTREE_ROOTS)};
 const SOURCES = ${JSON.stringify(DEMO_SOURCES(NOW.getTime()))};
 const SESSION = ${JSON.stringify(demoSession(NOW.getTime()))};
+const WORKSPACES = ${JSON.stringify(demoWorkspaces)};
+const FOCUS = ${JSON.stringify(demoFocus)};
+// A few turns run outside any Orca workspace, so the Unattributed group has something to show.
+const PROJECT_RECORDS = RECORDS.concat(RECORDS.slice(-80).map((r) => ({ ...r, cwd: '/Users/sam/experiments/scratch', project: 'scratch' })));
 // The two panels in a screenshot may share file storage. Give each frame its own preferences.
 const prefs = new Map([
   ['usage-insights.locale', ${JSON.stringify(locale)}],
@@ -73,6 +101,13 @@ Object.defineProperty(window, 'localStorage', { value: {
 window.__USAGE_PREVIEW__ = async (method, input = {}) => {
   if (method === 'prices.status') return { version: __m.pricing.DEFAULT_CATALOG.version, asOf: '2026-11-03', overlay: null, canUndo: false, overrides: null };
   if (method === 'usage.sessions') return { selected: input.selected ? SESSION : null, choices: [SESSION] };
+  if (method === 'usage.projects') {
+    const report = buildWorkspaceReport(PROJECT_RECORDS, { range: '30d', ...input, now: NOW, workspaces: WORKSPACES });
+    report.generatedAt = NOW.toISOString();
+    report.focused = FOCUS;
+    report.sources = SOURCES.map((s) => ({ ...s, records: RECORDS.filter((r) => r.host === s.id).length }));
+    return report;
+  }
   const { scope, ...query } = input;
   const opts = { range: '7d', ...query, now: NOW };
   if (scope === 'worktrees') opts.scope = { roots: ROOTS };
@@ -89,7 +124,7 @@ Date.now = () => NOW.getTime();
     .replace('const usageSkyHour = new Date().getHours()', `const usageSkyHour = ${hour}`)
     .replace('</head>', '<style>*,*::before,*::after{transition:none!important}</style></head>')
     .replace('</body>', `<script>
-      ${session ? '' : "document.querySelector('[data-dashboard-mode=global]').click();"}
+      ${projects ? "document.querySelector('[data-dashboard-mode=projects]').click();" : session ? '' : "document.querySelector('[data-dashboard-mode=global]').click();"}
       ${actions}
       setTimeout(() => {
         for (const a of document.getAnimations()) { a.pause(); a.currentTime = 6580 }
@@ -179,13 +214,15 @@ const shots = []
 shots.push(frame('cover', [{ file: demoPanel('cover', { actions: click('[data-range="30d"]') }), w: 1080, h: 900 }], { title: pluginName, subtitle: 'Track tokens, context and estimated API costs for one session or across your machines.' }))
 // 1. Overview, wide.
 shots.push(frame('screenshot-overview', [{ file: demoPanel('overview', { actions: click('[data-range="30d"]') }), w: 1440, h: 880 }]))
-// 2. Show only the cost curve, followed by the token mix and ranking.
+// 2. Projects: each Orca project with the usage of its worktrees and folders.
+shots.push(frame('screenshot-projects', [{ file: demoPanel('projects', { projects: true, actions: click('[data-range="30d"]', 700) }), w: 1440, h: 880 }]))
+// 3. Show only the cost curve, followed by the token mix and ranking.
 shots.push(frame('screenshot-cost', [{ file: demoPanel('cost', { actions: click('[data-range="30d"]') + click('[data-trend-visible=tokens]', 600) + scrollTo('#trend-section', 1100) }), w: 1120, h: 920 }]))
-// 3. Filters menu open, worktrees only.
+// 4. Filters menu open, worktrees only.
 shots.push(frame('screenshot-filters', [{ file: demoPanel('filters', { actions: click('[data-scope=worktrees]') + click('#filters-btn', 700) }), w: 1440, h: 880 }]))
-// 4. Activity calendar and rhythm, light theme.
+// 5. Activity calendar and rhythm, light theme.
 shots.push(frame('screenshot-activity', [{ file: demoPanel('activity', { theme: 'light', actions: click('[data-range="90d"]') + click('[data-trend-mode=calendar]', 500) + click('#mix-section summary', 650) + click('#ranking-section summary', 700) + click('#rhythm-toggle', 750) + scrollTo('#trend-section', 900) }), w: 1080, h: 920 }], { bg: 'light' }))
-// 5. Both sidebar views at the same time of day, localized for each README.
+// 6. Both sidebar views at the same time of day, localized for each README.
 for (const [suffix, locale] of [['', 'en'], ['-zh', 'zh-CN']]) {
   const hour = 14
   shots.push(frame(`screenshot-sidebar${suffix}`, [

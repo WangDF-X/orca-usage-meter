@@ -42,8 +42,49 @@ function sampleReport(range = '7d', includeCache = true) {
   return report
 }
 
-function fakeDom() {
-  const els = new Map()
+function sampleProjects(range = '7d') {
+  const days = ['2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03']
+  const daily = (values) => days.map((day, i) => ({ day, total: values[i] ?? 0, costUsd: (values[i] ?? 0) / 100000 }))
+  const totals = (total, costUsd, sessions, turns) => ({
+    input: Math.round(total * 0.2), output: Math.round(total * 0.1), cacheRead: Math.round(total * 0.6), cacheWrite: Math.round(total * 0.1),
+    total, costUsd, hasUnpriced: false, sessions, turns,
+  })
+  return {
+    generatedAt: '2026-11-03T20:23:29.000Z', range, includeCache: true, startDate: '2026-10-28', endDate: '2026-11-03',
+    focused: { workspaceId: 'w3', branch: null, displayName: 'site', projectId: 'p2', path: '/work/site' },
+    models: ['claude-opus-5-5', 'gpt-5-codex'], providers: ['claude', 'codex'], hosts: ['local', 'ssh:devbox'],
+    totals: totals(1_200_000, 12.5, 4, 20), attributed: totals(1_000_000, 10.5, 3, 16),
+    projectCount: 2, workspaceCount: 3, archivedWorkspaceCount: 1,
+    projects: [
+      {
+        id: 'p1', name: 'orca-usage-meter', kind: 'git', hostId: 'local', archived: false, path: null,
+        ...totals(800_000, 8, 2, 12), lastAt: '2026-11-03T09:00:00.000Z', daily: daily([0, 80_000, 120_000, 0, 200_000, 160_000, 240_000]),
+        models: [{ model: 'claude-opus-5-5', provider: 'claude', ...totals(800_000, 8, 2, 12), share: 1 }],
+        agents: [{ provider: 'claude', ...totals(800_000, 8, 2, 12), share: 1 }],
+        workspaces: [
+          { id: 'w1', name: 'main', kind: 'worktree', branch: 'main', path: '/work/a', hostId: 'local', archived: false, ...totals(500_000, 5, 1, 8), lastAt: '2026-11-03T09:00:00.000Z' },
+          { id: 'w2', name: 'feat-x', kind: 'worktree', branch: 'feat/x', path: '/work/b', hostId: 'local', archived: true, ...totals(300_000, 3, 1, 4), lastAt: '2026-11-01T09:00:00.000Z' },
+        ],
+        workspaceCount: 2, archivedWorkspaceCount: 1,
+      },
+      {
+        id: 'p2', name: 'site', kind: 'folder', hostId: 'local', archived: false, path: null,
+        ...totals(200_000, 2.5, 1, 4), lastAt: '2026-11-02T09:00:00.000Z', daily: daily([0, 0, 0, 50_000, 0, 150_000, 0]),
+        models: [{ model: 'gpt-5-codex', provider: 'codex', ...totals(200_000, 2.5, 1, 4), share: 1 }],
+        agents: [{ provider: 'codex', ...totals(200_000, 2.5, 1, 4), share: 1 }],
+        workspaces: [{ id: 'w3', name: 'site', kind: 'folder', branch: null, path: '/work/site', hostId: 'local', archived: false, ...totals(200_000, 2.5, 1, 4), lastAt: '2026-11-02T09:00:00.000Z' }],
+        workspaceCount: 1, archivedWorkspaceCount: 0,
+      },
+    ],
+    unattributed: {
+      totals: totals(200_000, 2, 1, 4),
+      projects: [{ name: 'scratch', ...totals(200_000, 2, 1, 4), lastAt: '2026-11-01T12:00:00.000Z' }],
+      more: 0,
+    },
+  }
+}
+
+function fakeDom() {  const els = new Map()
   const opened = new Set(['trend-section', 'mix-section', 'ranking-section', 'session-context-section', 'session-performance-section', 'session-activity-section', 'session-models'])
   const make = (id) => ({
     id, html: '', writes: 0, open: opened.has(id), lastElementChild: {}, textContent: '', value: '', focus() {}, hidden: false, checked: true, dataset: {}, style: {},
@@ -85,16 +126,25 @@ test('both scopes share animated statistics and global usage has no measure swit
   assert.doesNotMatch(html, /id="range-label"/)
   assert.match(html, /class="range-nav" role="radiogroup" aria-label="Range"/)
   assert.match(html, /data-i18n="toolbar.filterConditions"/)
+  const modes = [...html.matchAll(/data-dashboard-mode="(\w+)"/g)].map((m) => m[1])
+  assert.deepEqual(modes, ['session', 'projects', 'global'], 'Projects sits between the session and global views')
   assert.match(html, /class="range-nav"/)
   assert.ok(html.indexOf('id="sources"') < html.indexOf('id="kpis"'))
+  assert.ok(html.indexOf('id="projects-panel"') < html.indexOf('id="projects-toolbar"'), 'the project date range lives inside the project card')
+  assert.ok(html.indexOf('id="project-title"') < html.indexOf('id="projects-toolbar"'), 'the project name sits above the date range')
+  const projectPanel = html.slice(html.indexOf('id="projects-panel"'), html.indexOf('id="session-picker"'))
+  assert.match(projectPanel, /id="project-ranges"/)
+  assert.doesNotMatch(projectPanel, /id="sources"|id="filters-btn"|id="chips"/, 'the project range has no data-source or filter controls')
   const css = readFileSync(new URL('../src/panel/panel.css', import.meta.url), 'utf8')
   const queryStyle = css.match(/\.usage-query \{([^}]+)\}/)[1]
   assert.doesNotMatch(queryStyle, /background|border|padding/, 'controls are not a separate visual card')
   assert.match(css, /\.query-actions \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/, 'source controls must not reserve a phantom flex-wrap row')
   assert.ok(html.indexOf('id="updated"') < html.indexOf('id="kpis"'))
-  assert.equal(html.match(/class="usage-hero"/g).length, 2)
+  assert.equal(html.match(/class="usage-hero"/g).length, 3)
   assert.match(html, /id="session-banner" aria-hidden="true"/)
   assert.match(html, /id="banner" aria-hidden="true"/)
+  assert.match(html, /id="project-banner" aria-hidden="true"/)
+  assert.doesNotMatch(html, /id="project-picker"|id="project-choose"|id="project-unattributed"/, 'Projects follows the current project; there is no picker or unattributed view')
   for (const id of ['trend-section', 'mix-section', 'ranking-section']) {
     assert.match(html, new RegExp(`<details[^>]+id="${id}" open`))
   }
@@ -180,7 +230,7 @@ test('panel shows an error state when the worker fails', async () => {
   assert.equal(els.get('status').hidden, false)
 })
 
-async function mountPanel(makeReport = (input) => sampleReport(input.range, input.includeCache), settings, makeSessions, storedKey, priceStatus) {
+async function mountPanel(makeReport = (input) => sampleReport(input.range, input.includeCache), settings, makeSessions, storedKey, priceStatus, makeProjects) {
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
   const { els, document } = fakeDom()
@@ -190,6 +240,7 @@ async function mountPanel(makeReport = (input) => sampleReport(input.range, inpu
   const orca = { plugin: { request: async (name, input) => {
     if (name.startsWith('prices.')) { prices.push(name); return priceStatus?.() ?? null }
     calls.push(JSON.parse(JSON.stringify({ name, input })))
+    if (name === 'usage.projects') return makeProjects ? makeProjects(input) : makeReport(input)
     return name === 'usage.sessions' ? makeSessions(input) : makeReport(input)
   }, on(name, handler) { pluginEvents[name] = handler } }, on() {}, settings }
   const localStorage = { getItem: (key) => key === 'usage-insights.selected-session' ? storedKey : null }
@@ -802,4 +853,137 @@ test('source hierarchy keeps agents inside their machine rather than alongside m
   assert.match(remote, /data-source-agent="opencode"/)
   assert.doesNotMatch(remote, /data-source-path="\/local\/codex"/)
   assert.match(html, /2 machines</)
+})
+
+test('the projects view follows the focused Orca project and shows each workspace', async () => {
+  let focusId = 'p2'
+  const focus = (id) => id === 'p1'
+    ? { workspaceId: 'w1', branch: 'main', displayName: 'main', projectId: 'p1', path: '/work/a' }
+    : { workspaceId: 'w3', branch: null, displayName: 'site', projectId: 'p2', path: '/work/site' }
+  const { calls, get, click, settle, pluginEvents } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => {
+    const report = sampleProjects()
+    report.focused = focus(focusId)
+    return report
+  })
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.projects', input: { range: '30d', includeCache: true } })
+  assert.equal(get('usage-toolbar').hidden, true, 'global filters stay on Global')
+  assert.equal(get('projects-toolbar').hidden, false, 'Projects has its own date range')
+  assert.equal(get('project-title').textContent, 'site', 'the focused workspace project opens')
+  assert.equal(get('project-follow').hidden, false)
+  assert.match(get('project-follow').textContent, /Following/)
+  assert.match(get('project-primary').innerHTML, /200k/)
+  assert.match(get('project-secondary').innerHTML, /1 \/ 4/)
+  assert.match(get('project-workspaces').innerHTML, /site/)
+  assert.doesNotMatch(get('project-workspaces').innerHTML, /feat-x/)
+
+  focusId = 'p1'
+  await pluginEvents['usage.focus']()
+  await settle()
+  assert.equal(calls.at(-1).name, 'usage.projects', 'a focus change reloads the project')
+  assert.equal(get('project-title').textContent, 'orca-usage-meter')
+  assert.match(get('project-workspaces').innerHTML, /feat-x/)
+  assert.match(get('project-workspaces').innerHTML, /Archived/)
+  assert.match(get('project-models').innerHTML, /claude-opus-5-5/)
+
+  click('project-ranges', { range: '7d' })
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.projects', input: { range: '7d', includeCache: true } })
+  assert.equal(get('project-title').textContent, 'orca-usage-meter', 'the range keeps the focused project')
+
+  const projects = calls.filter((call) => call.name === 'usage.projects').length
+  const beforeGlobal = calls.length
+  click('dashboard-mode', { dashboardMode: 'global' })
+  await settle()
+  assert.equal(get('usage-toolbar').hidden, false, 'Global keeps its filters')
+  assert.equal(calls.length, beforeGlobal, 'the fresh global report needs no request')
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(calls.filter((call) => call.name === 'usage.projects').length, projects, 'a fresh project page needs no request')
+
+  get('refresh').listeners.click()
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.projects', input: { range: '7d', includeCache: true, refresh: true } })
+})
+
+test('the project range refreshes the cards, daily average and active-day summary', async () => {
+  const make = (input) => {
+    const report = sampleProjects(input.range)
+    const project = report.projects.find((entry) => entry.id === 'p2')
+    if (input.range === '7d') {
+      project.total = 100_000
+      project.daily = project.daily.map((day) => ({ ...day, total: day.total / 2 }))
+      report.totals = { ...report.totals, total: 100_000 }
+    } else if (input.range === '30d') {
+      const earlier = Array.from({ length: 23 }, (_, i) => ({ day: `2026-10-${String(i + 5).padStart(2, '0')}`, total: 0, costUsd: 0 }))
+      project.daily = [...earlier, ...project.daily]
+      report.startDate = earlier[0].day
+    }
+    return report
+  }
+  const { get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, make)
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /200k/)
+  assert.match(get('project-primary').innerHTML, /day/)
+  const thirtyDayMeta = get('project-trend-meta').textContent
+  click('project-ranges', { range: '7d' })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /100k/)
+  assert.match(get('project-primary').innerHTML, /day/)
+  assert.notEqual(get('project-trend-meta').textContent, thirtyDayMeta)
+  click('project-ranges', { range: '30d' })
+  await settle()
+  assert.match(get('project-primary').innerHTML, /200k/)
+})
+
+test('the project page requests a custom date range and keeps the range controls open', async () => {
+  const { calls, get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => sampleProjects())
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  click('project-ranges', { range: 'custom' })
+  await settle()
+  assert.equal(get('project-custom-range').hidden, false)
+  get('project-start-date').value = '2026-10-28'
+  get('project-end-date').value = '2026-11-03'
+  get('project-date-apply').listeners.click()
+  await settle()
+  assert.deepEqual(calls.at(-1), {
+    name: 'usage.projects',
+    input: { range: 'custom', includeCache: true, startDate: '2026-10-28', endDate: '2026-11-03' },
+  })
+  assert.equal(get('project-custom-range').hidden, false, 'the applied custom range stays visible')
+})
+
+test('the project page keeps the focused project visible when the range has no usage', async () => {
+  const { get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => {
+    const report = sampleProjects()
+    report.totals = { ...report.totals, total: 0, turns: 0, sessions: 0 }
+    report.projects = report.projects.map((project) => ({
+      ...project,
+      total: 0, turns: 0, sessions: 0, models: [],
+      daily: project.daily.map((day) => ({ ...day, total: 0, costUsd: 0 })),
+    }))
+    return report
+  })
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(get('projects-status').hidden, true)
+  assert.equal(get('projects-note').hidden, false)
+  assert.match(get('projects-note').textContent, /No usage in this range/)
+  assert.equal(get('projects-body').hidden, false, 'the project and its date range remain in place')
+  assert.equal(get('project-title').textContent, 'site')
+  assert.match(get('project-primary').innerHTML, /0/)
+})
+
+test('the projects view shows a load error without dropping the toolbar', async () => {
+  const { get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => { throw new Error('workspace service down') })
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(get('projects-status').hidden, false)
+  assert.match(get('projects-status').textContent, /workspace service down/)
+  assert.equal(get('projects-body').hidden, true)
+  assert.equal(get('usage-toolbar').hidden, true)
+  assert.equal(get('projects-body').hidden, true, 'the project range stays with the project body')
 })

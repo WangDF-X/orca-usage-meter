@@ -13,6 +13,7 @@
   <header class="dashboard-controls">
     <div class="seg" role="radiogroup" id="dashboard-mode" aria-label="Usage scope" data-i18n-aria-label="dashboard.scope">
       <button type="button" role="radio" data-dashboard-mode="session" aria-controls="session-panel" aria-checked="true" data-i18n="session.title">Selected session</button>
+      <button type="button" role="radio" data-dashboard-mode="projects" aria-controls="projects-panel" aria-checked="false" tabindex="-1" data-i18n="projects.title">Projects</button>
       <button type="button" role="radio" data-dashboard-mode="global" aria-controls="global-panel" aria-checked="false" tabindex="-1" data-i18n="hero.global">Global usage</button>
     </div>
     <div class="ctrl-actions">
@@ -38,7 +39,7 @@
     <div id="session-summary" class="session-summary" aria-live="polite" hidden></div>
   </section>
 
-  <div id="global-panel" class="dashboard-pane card global-card" hidden>
+  <section id="usage-toolbar" class="usage-toolbar" hidden>
     <section class="usage-query" aria-label="Usage controls" data-i18n-aria-label="toolbar.label">
     <div class="query-heading">
       <p id="updated" class="query-updated muted" aria-live="polite"></p>
@@ -55,7 +56,7 @@
           <span data-i18n="toolbar.filterConditions">Filters</span><span class="count" id="filters-count" hidden></span>
         </button>
         <div class="popover" id="filters-pop" role="dialog" aria-label="Filters" data-i18n-aria-label="filters.label" hidden>
-          <section class="pop-section">
+          <section class="pop-section" id="sec-scope">
             <h3 class="pop-title" id="scope-title" data-i18n="filters.sessions">Sessions</h3>
             <div class="opt-list" role="radiogroup" aria-labelledby="scope-title" id="scope">
               <button type="button" role="radio" data-scope="all" aria-checked="true"><span class="dot" aria-hidden="true"></span><span><b data-i18n="filters.allSessions">All sessions</b><small data-i18n="filters.allSessionsDesc">Everything on the sources below</small></span></button>
@@ -96,7 +97,9 @@
     </section>
 
     </section>
+  </section>
 
+  <div id="global-panel" class="dashboard-pane card global-card" hidden>
     <div id="kpis" class="global-kpis" hidden>
       <div class="usage-hero">
         <div class="banner-wrap" id="banner" aria-hidden="true"></div>
@@ -196,6 +199,65 @@
 
       <section id="prices" class="prices" aria-label="Prices" data-i18n-aria-label="prices.label" hidden></section>
       <p class="footnote muted" data-i18n="footnote.usage">Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.</p>
+    </div>
+  </div>
+
+  <div id="projects-panel" class="dashboard-pane card projects-card" hidden>
+    <p id="projects-status" class="status" role="status" hidden></p>
+    <div id="projects-skeleton" class="skeleton" aria-hidden="true">
+      <i class="sk-kpis"></i>
+      <i class="sk-card tall"></i>
+    </div>
+    <div id="projects-body" class="session-summary" hidden>
+      <div class="project-intro">
+        <header class="project-head">
+          <div class="project-head-title">
+            <h2 id="project-title" class="session-name"></h2>
+            <p id="project-meta" class="session-context"></p>
+          </div>
+          <span id="project-follow" class="session-agent" hidden></span>
+        </header>
+        <section id="projects-toolbar" class="project-range">
+          <section class="usage-query" aria-label="Project date range" data-i18n-aria-label="range.label">
+            <nav class="controls" aria-label="Range" data-i18n-aria-label="range.label">
+              <div class="range-nav" role="radiogroup" aria-label="Range" data-i18n-aria-label="range.label" id="project-ranges">
+                <button type="button" role="radio" data-i18n="range.1d" data-range="1d" aria-checked="false" tabindex="-1">Today</button><button type="button" role="radio" data-i18n="range.7d" data-range="7d" aria-checked="false" tabindex="-1">7d</button><button type="button" role="radio" data-i18n="range.30d" data-range="30d" aria-checked="true">30d</button><button type="button" role="radio" data-i18n="range.90d" data-range="90d" aria-checked="false" tabindex="-1">90d</button><button type="button" role="radio" data-i18n="range.all" data-range="all" aria-checked="false" tabindex="-1">All</button><button type="button" role="radio" data-i18n="range.custom" data-range="custom" aria-checked="false" tabindex="-1" aria-controls="project-custom-range">Custom</button>
+              </div>
+            </nav>
+            <section id="project-custom-range" class="custom-range" aria-label="Custom date range" data-i18n-aria-label="customRange.label" hidden>
+              <label><span data-i18n="customRange.startDate">Start date</span><input type="date" id="project-start-date" aria-describedby="project-date-hint project-date-error"></label>
+              <label><span data-i18n="customRange.endDate">End date</span><input type="date" id="project-end-date" aria-describedby="project-date-hint project-date-error"></label>
+              <button type="button" id="project-date-apply" class="filter-btn" data-i18n="customRange.apply">Apply</button>
+              <p id="project-date-hint" class="muted" data-i18n="customRange.hintDefault">Inclusive dates in your local time zone. Use the same date for one day.</p>
+              <p id="project-date-error" class="date-error" role="alert" hidden></p>
+            </section>
+          </section>
+        </section>
+      </div>
+      <p id="projects-note" class="notice note" role="status" hidden></p>
+      <div id="projects-kpis" class="session-kpis" hidden>
+        <div class="usage-hero">
+          <div class="banner-wrap" id="project-banner" aria-hidden="true"></div>
+          <dl class="session-kpi-row usage-primary" id="project-primary"></dl>
+          <dl class="session-kpi-row session-token-row" id="project-secondary"></dl>
+        </div>
+      </div>
+      <details class="session-section project-section project-section--trend" id="project-trend-section" open>
+        <summary><h3 data-i18n="projects.trend">Daily tokens</h3><span class="session-section-meta" id="project-trend-meta"></span></summary>
+        <div class="session-section-body"><div id="project-trend" class="project-trend"></div></div>
+      </details>
+      <details class="session-section project-section project-section--workspaces" id="project-ws-section" open>
+        <summary><h3 id="project-ws-title" data-i18n="projects.workspaces">Workspaces</h3><span class="session-section-meta" id="project-ws-meta"></span></summary>
+        <div class="session-section-body">
+          <div class="table-wrap project-ws-wrap" tabindex="0" role="region" aria-label="Workspaces" data-i18n-aria-label="projects.workspaces">
+            <table class="bd project-ws-table" id="project-workspaces"></table>
+          </div>
+        </div>
+      </details>
+      <details class="session-section project-section project-section--models" id="project-models-section" open>
+        <summary><h3 data-i18n="projects.models">Models</h3><span class="session-section-meta" id="project-models-meta"></span></summary>
+        <div class="session-section-body"><div id="project-models" class="project-models"></div></div>
+      </details>
     </div>
   </div>
 

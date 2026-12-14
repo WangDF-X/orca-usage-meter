@@ -26,6 +26,7 @@ Open the bar chart icon in the right sidebar. The status bar shows today’s tok
 ## Explore usage
 
 - **Selected session** opens first. Search for a session to see its lifetime tokens, cost, activity and model ranking. Open sessions in the current workspace appear first, and the panel remembers your choice. Context usage by turn and response times appear when available.
+- **Projects** follows the workspace Orca has focused and shows that project's daily tokens, cost and each workspace's usage over the selected date range. There is no data-source filter, and a removed worktree keeps its history.
 - **Global usage** compares tokens and cost on one chart. Filter by date, agent, model, machine or Orca worktree. Explore the 26-week heatmap, model and project rankings, or the sortable **Date × model** table.
 
 Usage updates after an agent finishes a turn. Click **Refresh** to scan immediately.

@@ -1,5 +1,5 @@
 // Panel controller: asks the worker for a Report and renders it. Knows nothing about transcripts.
-import { usageCostTrend, calendarHeatmap, punchCard, donut, donutShare, segmentBar, providerColor, compact, esc, TOKEN_KEYS, tokenLabel, TOKEN_COLORS, PROVIDER_LABELS } from './charts.mjs'
+import { usageCostTrend, areaTrend, hBars, calendarHeatmap, punchCard, donut, donutShare, segmentBar, providerColor, compact, esc, TOKEN_KEYS, tokenLabel, TOKEN_COLORS, PROVIDER_LABELS } from './charts.mjs'
 import { pixelStatsBackground } from './art.mjs'
 import { priceLine, syncBody, changedSyncRows } from './prices.js'
 import { normalizeQuery, localDay, dayKey, MIN_USAGE_DATE, RANGE_DAYS } from '../core/query.mjs'
@@ -10,13 +10,17 @@ const $ = (id) => document.getElementById(id)
 const usageSkyHour = new Date().getHours()
 const host = globalThis.orca
 const state = {
+  view: 'session',
   range: '7d', defaultRange: '7d', rangePicked: false, startDate: '', endDate: '',
   models: null, modelSearch: '', provider: 'all', host: 'all', scope: 'all', cache: true,
   trendMode: 'type', ranking: 'model', sort: 'default', report: null, prices: null, sync: null,
   started: false, busy: false, stale: false, needsRender: false, again: null, pricesStale: true,
+  projects: null, projectId: null, projectRange: '30d', projectStartDate: '', projectEndDate: '',
+  projectsStarted: false, projectsBusy: false,
+  projectsStale: true, projectsAgain: false, projectsRead: 0, reportKey: '', projectsKey: '',
 }
 const NOTE_KEY = 'usage-insights.prices-note.1.2.0'
-const RADIO_GROUPS = ['dashboard-mode', 'ranges', 'scope', 'providers', 'hosts', 'trend-mode', 'bd-mode']
+const RADIO_GROUPS = ['dashboard-mode', 'ranges', 'project-ranges', 'scope', 'providers', 'hosts', 'trend-mode', 'bd-mode']
 const trendVisibility = { tokens: true, cost: true }
 
 function money(n) {
@@ -51,8 +55,17 @@ function filterInput() {
   return input
 }
 
+// The project page follows one project and only its date range; sources, models and machines are
+// global-only filters, and cached tokens always count toward the project's usage.
+function projectInput() {
+  const dates = state.projectRange === 'custom'
+    ? { startDate: state.projectStartDate, endDate: state.projectEndDate }
+    : {}
+  return normalizeQuery({ range: state.projectRange, ...dates, includeCache: true })
+}
+
 function updateBusy() {
-  const busy = $('global-panel').hidden ? sessionPicker.busy : state.busy
+  const busy = state.view === 'session' ? sessionPicker.busy : state.view === 'projects' ? state.projectsBusy : state.busy
   $('refresh').classList.toggle('spin', busy)
   $('refresh').disabled = busy
   $('app').setAttribute('aria-busy', String(busy))
@@ -61,10 +74,11 @@ function updateBusy() {
 function showGlobal() {
   if (state.pricesStale) loadPrices()
   else renderPrices()
+  const fresh = state.report && state.reportKey === JSON.stringify(filterInput())
   if (!state.started) {
     state.started = true
     firstLoad()
-  } else if (state.stale) {
+  } else if (state.stale || !fresh) {
     load()
   } else if (state.needsRender) {
     render()
@@ -74,7 +88,8 @@ function showGlobal() {
 }
 
 async function load(kind = 'usage.report') {
-  if ($('global-panel').hidden) {
+  if (state.view === 'projects') return loadProjects(kind === 'usage.refresh')
+  if (state.view !== 'global') {
     state.stale = true
     return
   }
@@ -91,18 +106,20 @@ async function load(kind = 'usage.report') {
     $('skeleton').hidden = false
   }
   try {
-    const report = await request(kind, filterInput())
+    const input = filterInput()
+    state.reportKey = JSON.stringify(input)
+    const report = await request(kind, input)
     if (state.again || state.stale) return
     if (!priceRead && report.prices && state.prices && report.prices.version !== state.prices.version) state.pricesStale = true
     state.report = report
     state.needsRender = true
-    if ($('global-panel').hidden) return
+    if (state.view !== 'global') return
     if (state.pricesStale) loadPrices()
     render()
     $('live').textContent = kind === 'usage.refresh' ? t('live.refreshed', { total: compact(state.report.totals.total) }) : ''
   } catch (err) {
     state.stale = true
-    if (!state.again && !$('global-panel').hidden) showStatus(t('err.loadUsage', { err: err?.message || err }), true)
+    if (!state.again && state.view === 'global') showStatus(t('err.loadUsage', { err: err?.message || err }), true)
   } finally {
     state.busy = false
     updateBusy()
@@ -126,7 +143,7 @@ function showStatus(text, isError = false) {
 // Non-default filters, shown as removable chips beside the Filters button and counted on it.
 function activeFilters() {
   const out = []
-  if (state.scope !== 'all') out.push({ key: 'scope', label: t('chip.worktrees') })
+  if (state.scope !== 'all' && state.view !== 'projects') out.push({ key: 'scope', label: t('chip.worktrees') })
   if (state.provider !== 'all') out.push({ key: 'provider', label: PROVIDER_LABELS[state.provider] || state.provider })
   if (state.host !== 'all') out.push({ key: 'host', label: hostLabel(state.host) })
   if (state.range === 'custom') out.push({ key: 'range', label: state.startDate === state.endDate ? state.startDate : `${state.startDate} – ${state.endDate}` })
@@ -351,6 +368,37 @@ function applyDates() {
   load()
 }
 
+function applyProjectDates() {
+  const startDate = $('project-start-date').value
+  const endDate = $('project-end-date').value
+  try {
+    normalizeQuery({ range: 'custom', startDate, endDate })
+  } catch (err) {
+    $('project-date-error').textContent = t('err.dateRange', { min: MIN_USAGE_DATE, err: err.message })
+    $('project-date-error').hidden = false
+    $('project-start-date').setAttribute('aria-invalid', 'true')
+    $('project-end-date').setAttribute('aria-invalid', 'true')
+    return
+  }
+  $('project-date-error').hidden = true
+  $('project-start-date').setAttribute('aria-invalid', 'false')
+  $('project-end-date').setAttribute('aria-invalid', 'false')
+  state.projectRange = 'custom'
+  state.projectStartDate = startDate
+  state.projectEndDate = endDate
+  syncProjectRangeButtons()
+  loadProjects()
+}
+
+function syncProjectRangeButtons() {
+  for (const b of $('project-ranges').querySelectorAll('button')) {
+    b.setAttribute('aria-checked', String(b.dataset.range === state.projectRange))
+  }
+  $('project-custom-range').hidden = state.projectRange !== 'custom'
+  $('project-date-hint').textContent = t('customRange.hintZone', { zone: timeZoneName() })
+  syncRadioTabs()
+}
+
 function timeZoneName() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || t('time.local') } catch { return t('time.local') }
 }
@@ -366,7 +414,9 @@ async function toggleSource(button) {
     $('live').textContent = enabled ? t('live.folderOn') : t('live.folderOff')
     await load()
   } catch (err) {
-    showStatus(t('err.toggleFolder', { err: err?.message || err }), true)
+    const message = t('err.toggleFolder', { err: err?.message || err })
+    if (state.view === 'projects') showProjectsStatus(message, true)
+    else showStatus(message, true)
     button.disabled = false
   }
 }
@@ -498,7 +548,7 @@ const trendWidth = () => Math.max(280, $('daily').clientWidth || 0)
 let drawnTrendWidth = 0
 
 function resizeTrend() {
-  if ($('global-panel').hidden || !$('trend-section').open) return
+  if (state.view !== 'global' || !$('trend-section').open) return
   if (state.trendMode !== 'calendar' && drawnTrendWidth !== trendWidth()) renderSection('trend-section')
 }
 
@@ -674,7 +724,7 @@ const sections = {
 
 function renderSection(id) {
   const r = state.report
-  if (!r || $('global-panel').hidden) return
+  if (!r || state.view !== 'global') return
   // Summaries stay up to date even while the expensive chart or table is folded.
   if (id === 'trend-section') {
     $('peak').textContent = r.peakDay ? t('activity.best', { day: prettyDay(r.peakDay.day), total: compact(r.peakDay.total) }) : ''
@@ -689,10 +739,29 @@ function renderSection(id) {
 
 export function render() {
   const r = state.report
-  if (!r || $('global-panel').hidden) return
+  if (!r || state.view !== 'global') return
   state.needsRender = false
   renderNote()
+  renderControls(r, { scope: true })
   const tot = r.totals
+  const empty = tot.turns === 0
+  $('status').hidden = !empty
+  if (empty) {
+    $('status').textContent = t('status.noUsageMatch')
+    $('status').classList.remove('error')
+  }
+  $('content').hidden = false
+
+  renderKpis(r, tot.total)
+  for (const id of Object.keys(sections)) renderSection(id)
+  renderSources(r)
+  syncRadioTabs()
+  positionMenu()
+}
+
+// Range, filters, model list and the shared "updated" line. Both the global report and the project
+// page use it; only the scope switch is global-only.
+function renderControls(r, { scope }) {
   const zone = timeZoneName()
   $('updated').textContent = `${t('hero.updated', { time: new Date(r.generatedAt).toLocaleString(getLocale()) })} · ${zone}`
   $('date-hint').textContent = t('customRange.hintZone', { zone })
@@ -709,25 +778,283 @@ export function render() {
   const showProviders = providers.length > 1 || state.provider !== 'all'
   $('sec-providers').hidden = !showProviders
   $('providers').innerHTML = showProviders ? ['all', ...providers].map((p) => opt('provider', p, p === 'all' ? t('filters.allProviders') : PROVIDER_LABELS[p] || p, p === state.provider)).join('') : ''
+  $('sec-scope').hidden = !scope
   for (const b of $('scope').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.scope === state.scope))
   $('cache').checked = state.cache
   renderModels(r)
   renderChips()
   if (focusGroup && !$('filters-pop').hidden) $(focusGroup)?.querySelector('[aria-checked="true"]')?.focus()
+}
 
-  const empty = tot.turns === 0
-  $('status').hidden = !empty
-  if (empty) {
-    $('status').textContent = t('status.noUsageMatch')
-    $('status').classList.remove('error')
+// --- Projects: the Orca project you are in, and the workspaces inside it ----------------------
+
+function showProjects() {
+  if (!state.projectsStarted) {
+    state.projectsStarted = true
+    firstLoadProjects()
+  } else if (state.projectsStale || !state.projects || state.projectsKey !== JSON.stringify(projectInput())) {
+    loadProjects()
+  } else {
+    renderProjects()
   }
-  $('content').hidden = false
+}
 
-  renderKpis(r, tot.total)
-  for (const id of Object.keys(sections)) renderSection(id)
-  renderSources(r)
-  syncRadioTabs()
+function firstLoadProjects() {
+  loadProjects()
+}
+
+
+async function loadProjects(refresh = false) {
+  if (state.view !== 'projects') {
+    state.projectsStale = true
+    return
+  }
+  if (state.projectsBusy) {
+    state.projectsAgain = true
+    return
+  }
+  state.projectsStale = false
+  state.projectsBusy = true
+  const read = ++state.projectsRead
+  updateBusy()
+  $('projects-status').hidden = true
+  if (!state.projects) {
+    $('projects-skeleton').hidden = false
+    $('projects-body').hidden = true
+  }
+  try {
+    const input = projectInput()
+    state.projectsKey = JSON.stringify(input)
+    if (refresh) input.refresh = true
+    const report = await request('usage.projects', input)
+    if (read !== state.projectsRead) return
+    state.projects = report
+    if (state.view !== 'projects') return
+    renderProjects()
+    $('live').textContent = refresh ? t('live.refreshed', { total: compact(report.totals.total) }) : ''
+  } catch (err) {
+    if (read !== state.projectsRead) return
+    state.projectsStale = true
+    if (state.view === 'projects') showProjectsStatus(t('err.loadUsage', { err: err?.message || err }), true)
+  } finally {
+    if (read === state.projectsRead) {
+      state.projectsBusy = false
+      $('projects-skeleton').hidden = true
+      updateBusy()
+    }
+    if (state.projectsAgain) {
+      state.projectsAgain = false
+      loadProjects()
+    }
+  }
+}
+
+function showProjectsStatus(text, isError = false) {
+  const el = $('projects-status')
+  el.textContent = text
+  el.classList.toggle('error', isError)
+  el.hidden = false
+  if (isError) $('projects-body').hidden = true
+}
+
+// The project of the workspace Orca has focused. The page follows it unless a project was picked.
+function focusedProject(r) {
+  const focus = r?.focused
+  if (!focus) return null
+  return r.projects.find((project) => (focus.projectId && project.id === focus.projectId)
+    || (focus.path && project.workspaces.some((workspace) => workspace.path === focus.path))) ?? null
+}
+
+function renderProjects() {
+  const r = state.projects
+  if (!r || state.view !== 'projects') return
+  $('projects-skeleton').hidden = true
+  const noProjects = r.projects.length === 0
+  $('projects-status').hidden = !noProjects
+  if (noProjects) {
+    $('projects-status').textContent = t('projects.none')
+    $('projects-status').classList.remove('error')
+    $('projects-body').hidden = true
+    return
+  }
+  $('projects-body').hidden = false
+  renderProjectNotes(r)
+  const focused = focusedProject(r)
+  const before = state.projectId
+  if (focused) state.projectId = focused.id
+  if (!r.projects.some((project) => project.id === state.projectId)) state.projectId = r.projects[0]?.id ?? null
+  if (state.projectId !== before) globalThis.scrollTo?.({ top: 0 })
+  renderProjectView(r)
+  const following = Boolean(focused && focused.id === state.projectId)
+  $('project-follow').hidden = !following
+  $('project-follow').textContent = following ? t('projects.followingShort') : ''
+  $('project-follow').title = following ? t('projects.following') : ''
+  syncProjectRangeButtons()
   positionMenu()
+}
+
+function renderProjectNotes(r) {
+  const notes = []
+  if (r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
+  if (r.workspaceError) notes.push(t('projects.stale', { err: r.workspaceError }))
+  if (r.workspacesTruncated) notes.push(t('projects.truncated'))
+  $('projects-note').hidden = !notes.length
+  $('projects-note').textContent = notes.join('  ·  ')
+}
+
+function projectCostLabel(item) {
+  if (item.costUsd == null) return '—'
+  return money(item.costUsd) + (item.hasUnpriced ? '+' : '')
+}
+
+function renderProjectKpis(project, r, { daily = project.daily } = {}) {
+  const sessions = project.sessions || 0
+  const turns = project.turns || 0
+  const days = Array.isArray(daily) ? daily.length : 0
+  const dailyAverage = days > 0 ? project.total / days : 0
+  const reads = (project.input || 0) + (project.cacheRead || 0)
+  const reuse = reads > 0 ? project.cacheRead / reads : 0
+  const hit = reads + (project.cacheWrite || 0) > 0 ? project.cacheRead / (reads + project.cacheWrite) : 0
+  const last = project.lastAt ? shortDate(project.lastAt) : '—'
+  $('projects-kpis').hidden = false
+  updateKpiRow('project-primary', `
+    <div>
+      <dt>${esc(t('tile.tokens'))}</dt>
+      <dd>${esc(compact(project.total))}</dd>
+      <span class="global-kpi-note">${esc(t('projects.tokensRangeSub', { daily: compact(dailyAverage), in: compact(project.input), out: compact(project.output) }))}</span>
+    </div>
+    <div>
+      <dt>${esc(t('tile.estCost'))}</dt>
+      <dd>${esc(projectCostLabel(project))}</dd>
+      <span class="global-kpi-note">${esc(project.hasUnpriced ? t('tile.someUnpriced') : t('tile.apiPrices'))}</span>
+    </div>`)
+  updateKpiRow('project-secondary', `
+    <div>
+      <dt>${esc(t('projects.sessionsTurns'))}</dt>
+      <dd>${esc(`${sessions.toLocaleString(getLocale())} / ${turns.toLocaleString(getLocale())}`)}</dd>
+      <span class="global-kpi-note">${esc(t('tile.turnsPerSession', { n: sessions > 0 ? (turns / sessions).toFixed(1) : '0' }))}</span>
+    </div>
+    <div>
+      <dt>${esc(t('cache.label'))}</dt>
+      <dd>${esc(pct1(hit))}</dd>
+      <span class="global-kpi-note">${esc(t('cache.sub', { reuse: pct1(reuse), written: compact(project.cacheWrite) }))}</span>
+    </div>
+    <div>
+      <dt>${esc(t('projects.lastActive'))}</dt>
+      <dd>${esc(last)}</dd>
+    </div>`)
+  fitUsageBackdrop('project-banner', {
+    range: r.range,
+    generatedAt: r.generatedAt,
+    daily: daily || [],
+    totals: { turns, total: project.total },
+    streak: { current: 0 },
+  })
+}
+
+function renderProjectView(r) {
+  const project = r.projects.find((entry) => entry.id === state.projectId)
+  if (!project) {
+    $('project-title').textContent = '—'
+    $('project-meta').innerHTML = ''
+    $('project-trend').innerHTML = ''
+    $('project-workspaces').innerHTML = ''
+    $('project-models').innerHTML = ''
+    $('project-trend-section').hidden = true
+    $('project-models-section').hidden = true
+    $('projects-kpis').hidden = true
+    return
+  }
+  $('project-title').textContent = project.name
+  $('project-title').title = project.name
+  const pills = [
+    `<span class="session-agent">${esc(project.hostId ? hostLabel(project.hostId) : t('projects.thisMachine'))}</span>`,
+    `<span class="session-agent">${esc(t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) }))}</span>`,
+  ]
+  if (project.archivedWorkspaceCount) {
+    pills.push(`<span class="session-agent">${esc(t(project.archivedWorkspaceCount === 1 ? 'projects.archivedOne' : 'projects.archivedMany', { count: project.archivedWorkspaceCount.toLocaleString(getLocale()) }))}</span>`)
+  }
+  $('project-meta').innerHTML = pills.join('')
+  renderProjectKpis(project, r)
+  $('project-ws-title').textContent = t('projects.workspaces')
+  const activeDays = (project.daily || []).filter((day) => day.total > 0).length
+  $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
+  $('project-ws-meta').textContent = t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) })
+  const modelCount = (project.models || []).filter((model) => model.total > 0).length
+  $('project-models-meta').textContent = modelCount ? t('projects.modelCount', { count: modelCount.toLocaleString(getLocale()) }) : ''
+  renderProjectTrend(project.daily)
+  renderWorkspaceTable(project.workspaces)
+  renderProjectModels(project.models)
+}
+
+function renderProjectTrend(daily) {
+  const list = daily || []
+  const live = list.some((day) => day.total > 0)
+  $('project-trend-section').hidden = !live
+  if (!live) {
+    $('project-trend').innerHTML = ''
+    return
+  }
+  const width = Math.max(280, ($('project-trend').clientWidth || 0) - 2 || 560)
+  $('project-trend').innerHTML = areaTrend([{ provider: 'tokens', daily: list }], {
+    width, height: 170, id: 'project-trend', label: t('projects.trend'), rowLabel: t('tile.tokens'),
+  })
+}
+
+function barWidth(value, list) {
+  const max = Math.max(0, ...list.map((item) => item.total))
+  return max > 0 ? Math.max(2, (value / max) * 100).toFixed(1) : '0'
+}
+
+function renderWorkspaceTable(workspaces) {
+  const rows = (workspaces || []).map((workspace) => {
+    const cost = workspace.costUsd == null || (workspace.hasUnpriced && workspace.costUsd === 0)
+      ? t('ov.costUnpriced') : money(workspace.costUsd) + (workspace.hasUnpriced ? '+' : '')
+    const branch = workspace.branch && workspace.branch !== workspace.name ? `<span class="project-ws-branch">${esc(workspace.branch)}</span>` : ''
+    const archived = workspace.archived ? `<span class="project-pill">${esc(t('projects.archived'))}</span>` : ''
+    const meta = branch || archived ? `<span class="project-ws-meta">${branch}${archived}</span>` : ''
+    return `<tr>
+      <td><span class="project-ws-name">${esc(workspace.name)}</span>${meta}</td>
+      <td class="muted">${esc(t(workspace.kind === 'folder' ? 'projects.folder' : 'projects.worktree'))}</td>
+      <td class="project-ws-tokens"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span>${esc(compact(workspace.total))}</span></td>
+      <td>${esc(cost)}</td>
+      <td>${esc(workspace.sessions.toLocaleString(getLocale()))}</td>
+      <td class="muted">${esc(workspace.lastAt ? shortDate(workspace.lastAt) : '—')}</td>
+    </tr>`
+  }).join('')
+  $('project-workspaces').innerHTML = `<thead><tr>
+      <th scope="col">${esc(t('projects.colWorkspace'))}</th>
+      <th scope="col">${esc(t('projects.colType'))}</th>
+      <th scope="col">${esc(t('tile.tokens'))}</th>
+      <th scope="col">${esc(t('tile.estCost'))}</th>
+      <th scope="col">${esc(t('projects.colSessions'))}</th>
+      <th scope="col">${esc(t('projects.colLast'))}</th>
+    </tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">${esc(t('projects.noWorkspaces'))}</td></tr>`}</tbody>`
+}
+
+function renderProjectModels(models) {
+  const list = (models || []).filter((model) => model.total > 0)
+  $('project-models-section').hidden = !list.length
+  if (!list.length) {
+    $('project-models').innerHTML = ''
+    return
+  }
+  const width = Math.max(280, Math.min(($('project-models').clientWidth || 0) - 2 || 560, 640))
+  $('project-models').innerHTML = hBars(list.map((model) => ({
+    label: model.model || '—',
+    value: model.total,
+    note: `${compact(model.total)} · ${model.costUsd == null ? '—' : money(model.costUsd)}`,
+  })), { width })
+}
+
+function onFocusChanged() {
+  if (state.view === 'projects') return loadProjects()
+  state.projectsStale = true
+}
+
+function shortDate(iso) {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' })
 }
 
 let lastPriceLine = null
@@ -797,7 +1124,7 @@ async function loadPrices() {
     // A report can finish first when a local override changes during a status read.
     if (prices && state.report !== read.report && state.report?.prices && prices.version !== state.report.prices.version) {
       state.pricesStale = true
-      if (!$('global-panel').hidden) return loadPrices()
+      if (state.view === 'global') return loadPrices()
     }
     state.prices = prices
   } catch {
@@ -806,7 +1133,7 @@ async function loadPrices() {
     state.pricesStale = true
   }
   priceRead = null
-  if (!$('global-panel').hidden) renderPrices()
+  if (state.view === 'global') renderPrices()
 }
 
 async function priceAction(action) {
@@ -867,12 +1194,18 @@ function bindPricesAndNotes() {
 
 function onChanged(change) {
   if (change?.pricesChanged) state.pricesStale = true
-  if ($('global-panel').hidden) {
+  if (state.view === 'session') {
     state.stale = true
+    state.projectsStale = true
     if ($('session-picker').open) loadSessionChoices()
     return loadSessions()
   }
   sessionPicker.stale = true
+  if (state.view === 'projects') {
+    state.stale = true
+    return loadProjects()
+  }
+  state.projectsStale = true
   if (state.pricesStale) loadPrices()
   if (defaultRangeWaiters && !state.report && !state.busy && !state.rangePicked) return
   return load()
@@ -925,22 +1258,35 @@ function syncRadioTabs() {
   }
 }
 
+function setView(mode) {
+  if (state.view === mode) return
+  state.view = mode
+  $('session-panel').hidden = mode !== 'session'
+  $('global-panel').hidden = mode !== 'global'
+  $('projects-panel').hidden = mode !== 'projects'
+  $('usage-toolbar').hidden = mode !== 'global'
+  for (const option of $('dashboard-mode').querySelectorAll('button')) option.setAttribute('aria-checked', String(option.dataset.dashboardMode === mode))
+  syncRadioTabs()
+  if (mode === 'global') {
+    if (state.report) renderControls(state.report, { scope: true })
+    showGlobal()
+  } else if (mode === 'projects') {
+    syncProjectRangeButtons()
+    showProjects()
+  } else if (sessionPicker.stale) loadSessions()
+  else if (sessionPicker.needsRender) renderSessionUsage()
+  updateBusy()
+}
+
 function bindControls() {
   for (const id of RADIO_GROUPS) bindRadioKeys($(id))
   $('global-panel').hidden = true
+  $('projects-panel').hidden = true
+  $('usage-toolbar').hidden = true
   $('dashboard-mode').addEventListener('click', (e) => {
     const button = e.target.closest('button[data-dashboard-mode]')
     if (!button) return
-    const global = button.dataset.dashboardMode === 'global'
-    if ($('session-panel').hidden === global) return
-    $('session-panel').hidden = global
-    $('global-panel').hidden = !global
-    for (const option of $('dashboard-mode').querySelectorAll('button')) option.setAttribute('aria-checked', String(option === button))
-    syncRadioTabs()
-    if (global) showGlobal()
-    else if (sessionPicker.stale) loadSessions()
-    else if (sessionPicker.needsRender) renderSessionUsage()
-    updateBusy()
+    setView(button.dataset.dashboardMode)
   })
   $('scope').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-scope]')
@@ -991,6 +1337,33 @@ function bindControls() {
       if (e.key !== 'Enter') return
       e.preventDefault()
       applyDates()
+    })
+  }
+  $('project-ranges').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-range]')
+    if (!b) return
+    if (b.dataset.range === 'custom') {
+      $('project-custom-range').hidden = false
+      if (!$('project-start-date').value) $('project-start-date').value = state.projectStartDate || state.projects?.startDate || dayKey(localDay())
+      if (!$('project-end-date').value) $('project-end-date').value = state.projectEndDate || state.projects?.endDate || dayKey(localDay())
+      $('project-start-date').focus()
+      return
+    }
+    $('project-custom-range').hidden = true
+    $('project-date-error').hidden = true
+    if (b.dataset.range === state.projectRange) return
+    state.projectRange = b.dataset.range
+    syncProjectRangeButtons()
+    loadProjects()
+  })
+  $('project-date-apply').addEventListener('click', applyProjectDates)
+  for (const id of ['project-start-date', 'project-end-date']) {
+    $(id).min = MIN_USAGE_DATE
+    $(id).max = dayKey(localDay())
+    $(id).addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      applyProjectDates()
     })
   }
   $('model-search').addEventListener('input', (e) => {
@@ -1075,20 +1448,28 @@ function bindControls() {
     load()
   })
   $('refresh').addEventListener('click', () => {
-    if ($('global-panel').hidden) {
+    if (state.view === 'session') {
       state.stale = true
       return loadSessions(true)
     }
     sessionPicker.stale = true
+    if (state.view === 'projects') {
+      state.stale = true
+      return loadProjects(true)
+    }
     return load('usage.refresh')
   })
   $('lang-toggle')?.addEventListener('click', () => {
     toggleLocale()
     applyI18n()
-    if ($('global-panel').hidden) {
+    if (state.view === 'session') {
       renderSessionUsage()
       renderSessionPicker()
       state.needsRender = true
+    } else if (state.view === 'projects') {
+      sessionPicker.needsRender = true
+      state.needsRender = true
+      renderProjects()
     } else {
       sessionPicker.needsRender = true
       render()
@@ -1101,13 +1482,18 @@ function bindControls() {
     if (state.sync && $('sync-dlg')?.open) $('sync-body').innerHTML = syncBody(state.sync)
   })
   $('sources').addEventListener('click', (e) => toggleSource(e.target.closest?.('button[data-source-path]')))
+  host?.plugin?.on?.('usage.focus', onFocusChanged)
   host?.plugin?.on?.('usage.changed', onChanged)
-  // Theme colors are CSS variables. Only the daily chart uses a measured SVG width.
+  // Theme colors are CSS variables. Only the charts use a measured SVG width.
   let timer = 0
   globalThis.addEventListener?.('resize', () => {
     positionMenu()
     clearTimeout(timer)
-    timer = setTimeout(resizeTrend, 120)
+    timer = setTimeout(() => {
+      if (state.view === 'projects') {
+        if (state.projects) renderProjects()
+      } else resizeTrend()
+    }, 120)
   })
 }
 

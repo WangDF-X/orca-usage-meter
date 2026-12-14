@@ -181,6 +181,7 @@ test('areaTrend draws one smoothed line per provider with hover columns', () => 
   wellFormed(s)
   assert.equal((s.match(/stroke-width="2"/g) || []).length, 2)
   assert.equal((s.match(/class="mark xhair"/g) || []).length, 4)
+  assert.doesNotMatch(s, /text-anchor="start"/, 'daily labels are centred so short ranges keep even gaps')
   wellFormed(areaTrend([mk('claude', [1])]))
   assert.match(areaTrend([mk('claude', [0, 0])]), /No usage yet/)
   assert.match(areaTrend([mk('claude', [5, 9])], { metric: 'costUsd', fmt: (v) => '$' + v }), /\$/)

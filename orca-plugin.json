@@ -45,6 +45,9 @@
     "events": [
       {
         "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
       }
     ],
     "settings": [
@@ -132,6 +135,11 @@
       "path": "images/screenshot-overview.png",
       "alt": "Global usage with token totals, cost, cache hit rate and a daily chart",
       "caption": "Compare token use and estimated cost over 30 days"
+    },
+    {
+      "path": "images/screenshot-projects.png",
+      "alt": "Projects view following the current Orca project, with a date range selector, daily trend and each workspace's usage",
+      "caption": "Follow the current Orca project and break its usage down by workspace"
     },
     {
       "path": "images/screenshot-cost.png",

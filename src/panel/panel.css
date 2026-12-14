@@ -190,7 +190,8 @@ p { margin: 0; }
 .session-summary[hidden] { display: none; }
 .session-insights { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .session-name { overflow-wrap: anywhere; }
-.session-header .session-name { font-size: 17px; font-weight: 680; line-height: 1.3; letter-spacing: -0.018em; }
+.session-header .session-name,
+.project-head .session-name { font-size: 17px; font-weight: 680; line-height: 1.3; letter-spacing: -0.018em; }
 .session-context { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; font-size: 12px; overflow-wrap: anywhere; }
 #session-context { grid-column: 1 / -1; margin-top: 0; }
 .session-context[hidden] { display: none; }
@@ -295,6 +296,45 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .global-summary { min-width: 0; container-type: inline-size; display: flex; flex-direction: column; gap: 20px; }
 .global-summary[hidden] { display: none; }
 
+/* --- Shared query toolbar, above Global usage and Projects --- */
+#usage-toolbar[hidden] { display: none; }
+.usage-toolbar { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 0 8px; }
+.usage-toolbar .usage-query { width: 100%; }
+
+/* --- Projects: the current Orca project and the workspaces inside it --- */
+#projects-panel[hidden] { display: none; }
+.card.projects-card { border: 0; padding: 4px 16px 18px; gap: 16px; background: var(--card); border-radius: 14px; }
+#projects-note { background: color-mix(in srgb, var(--muted) 62%, var(--card)); color: var(--muted-fg); padding: 7px 11px; font-size: 11.5px; }
+.project-intro { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.project-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 16px; }
+.project-range { min-width: 0; }
+.project-head-title { min-width: 0; }
+#project-follow { font-size: 10.5px; }
+
+.project-section { --section-accent: var(--s1); }
+.project-section--trend { --section-accent: var(--s1); }
+.project-section--workspaces { --section-accent: var(--s3); }
+.project-section--models { --section-accent: var(--s5); }
+.session-section[hidden] { display: none; }
+.project-section .session-section-body { padding: 10px 4px 0; }
+.project-trend { min-width: 0; overflow: hidden; }
+.project-trend svg { max-width: 100%; height: auto; }
+.project-ws-table { min-width: 520px; }
+.project-ws-table td { white-space: nowrap; }
+.project-ws-table th:first-child,
+.project-ws-table td:first-child,
+.project-ws-table th:nth-child(2),
+.project-ws-table td:nth-child(2) { text-align: left; }
+.project-ws-table td:first-child { min-width: 150px; white-space: normal; }
+.project-ws-name { display: block; font-weight: 570; overflow-wrap: anywhere; }
+.project-ws-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 3px; }
+.project-ws-branch { font-size: 10.5px; color: var(--muted-fg); }
+.project-ws-branch::before { content: "⑂"; margin-right: 3px; }
+.project-ws-tokens { display: flex; align-items: center; gap: 8px; }
+.project-ws-bar { display: inline-block; width: 52px; height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--muted-fg) 18%, transparent); overflow: hidden; flex: none; }
+.project-ws-bar i { display: block; height: 100%; border-radius: inherit; background: var(--s1); }
+.project-models { min-width: 0; overflow-x: auto; }
+.project-pill { font-size: 9.8px; font-weight: 560; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--muted-fg) 18%, transparent); color: var(--muted-fg); }
 /* Shared animated statistics surface: artwork is a backdrop, not a banner. */
 .usage-hero {
   position: relative;

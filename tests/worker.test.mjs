@@ -36,7 +36,7 @@ const usageRecord = (over = {}) => ({
 const result = (records, changed = false, extra = {}) => ({ records, files: 1, errors: 0, changed, ...extra });
 
 // Orca host stand-in. settings.get answers from mock.settings; workspace.list from workspaces().
-function mockOrca({ settings = {}, workspaces = () => ({ workspaces: [] }), agents = [] } = {}) {
+function mockOrca({ settings = {}, workspaces = () => ({ workspaces: [] }), agents = [], focus = null } = {}) {
   const mock = { handlers: new Map(), posts: [], hostCalls: [], logs: [], settings, failSettings: false };
   mock.orca = {
     panels: {
@@ -55,6 +55,7 @@ function mockOrca({ settings = {}, workspaces = () => ({ workspaces: [] }), agen
           return { ok: true };
         }
         if (method === 'workspace.list') return workspaces();
+        if (method === 'workspace.readContext') return focus;
         if (method === 'agents.list') return { agents };
       },
     },
@@ -269,7 +270,7 @@ test('manifest is the trusted worker with exactly the declared keys', () => {
   assert.deepEqual(Object.keys(manifest.contributes).sort(), ['commands', 'events', 'panels', 'settings', 'statusBarItems'])
   assert.deepEqual(manifest.contributes.statusBarItems, [{ id: 'today', text: '—', icon: 'bar-chart-3', tooltip: 'Usage Meter', command: 'toggleSidebar' }])
   assert.deepEqual(manifest.contributes.commands, [{ id: 'toggleSidebar', title: 'Usage Meter: Show or hide the right sidebar', action: 'sidebar.right.toggle' }])
-  assert.deepEqual(manifest.contributes.events, [{ on: 'agent.status.changed' }])
+  assert.deepEqual(manifest.contributes.events, [{ on: 'agent.status.changed' }, { on: 'workspace.changed' }])
   assert.deepEqual(manifest.contributes.panels, [{ id: 'insights', title: 'Usage Meter', icon: 'bar-chart-3', entry: 'panel/index.html' }])
   assert.deepEqual(manifest.capabilities, [{ kind: 'workspace:read' }, { kind: 'settings:own' }, { kind: 'agent:read' }])
   assert.ok(existsSync(path.join(root, manifest.main)), 'main exists')
@@ -315,6 +316,7 @@ test('startWorker registers the usage, session, and price handlers', async () =>
     'prices.sync',
     'prices.undo',
     'sources.toggle',
+    'usage.projects',
     'usage.refresh',
     'usage.report',
     'usage.sessions',
@@ -867,6 +869,122 @@ test('scope worktrees reports an unexpected workspace.list reply as scopeError',
   await worker.stop();
 });
 
+test('the project page groups Orca workspaces, keeps unmatched usage apart, and shares the list cache', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'usage-projects-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const app = path.join(os.tmpdir(), 'proj-app');
+  const wt = path.join(os.tmpdir(), 'proj-app-wt');
+  const site = path.join(os.tmpdir(), 'proj-site');
+  const mock = mockOrca({
+    focus: { workspaceId: 'w2', branch: 'feat', displayName: 'feat', terminals: [] },
+    workspaces: () => ({
+      workspaces: [
+        { id: 'w1', kind: 'worktree', name: 'main', path: app, branch: 'main', project: 'app', projectId: 'p1', hostId: 'local' },
+        { id: 'w2', kind: 'worktree', name: 'feat', path: wt, branch: 'feat', project: 'app', projectId: 'p1', hostId: 'local' },
+        { id: 'w3', kind: 'folder', name: 'site', path: site, branch: null, project: 'site', projectId: null, hostId: 'local' },
+      ],
+      truncated: false,
+    }),
+  });
+  const records = [
+    usageRecord({ cwd: path.join(app, 'src'), input: 400 }),
+    usageRecord({ cwd: wt, sessionId: 's2', input: 300 }),
+    usageRecord({ cwd: path.join(os.tmpdir(), 'loose'), project: 'loose', sessionId: 's3', input: 200 }),
+    usageRecord({ cwd: site, sessionId: 's4', input: 100 }),
+  ];
+  const scanner = fakeScanner(() => result(records));
+  const worker = startWorker(mock.orca, scanner, { now: NOON, workspaceFile: path.join(dir, 'workspaces-v1.json') });
+  await worker.ready;
+  const projects = await mock.handlers.get('usage.projects')({});
+  assert.deepEqual(JSON.parse(JSON.stringify(projects)), projects, 'the host refuses undefined values, so the reply must be strict JSON');
+  assert.equal(projects.projectCount, 2);
+  const appProject = projects.projects.find((project) => project.id === 'p1');
+  assert.equal(appProject.name, 'app');
+  assert.deepEqual(appProject.workspaces.map((workspace) => workspace.name).sort(), ['feat', 'main']);
+  assert.equal(appProject.turns, 2);
+  assert.equal(projects.attributed.turns, 3);
+  assert.equal(projects.totals.turns, 4);
+  const report = await mock.handlers.get('usage.report')({});
+  assert.equal(projects.totals.total, report.totals.total);
+  assert.equal(mock.callsTo('workspace.list').length, 1, 'the project page and the report share one cached list');
+  assert.equal(projects.workspacesTruncated, false);
+  assert.deepEqual(projects.focused, { workspaceId: 'w2', branch: 'feat', displayName: 'feat', projectId: 'p1', path: wt });
+  await worker.stop();
+});
+
+test('a worktree Orca no longer lists keeps its usage and is marked archived', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'usage-projects-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const app = path.join(os.tmpdir(), 'proj-app');
+  const wt = path.join(os.tmpdir(), 'proj-app-wt');
+  const file = path.join(dir, 'workspaces-v1.json');
+  const appRow = { id: 'w1', kind: 'worktree', name: 'main', path: app, branch: 'main', project: 'app', projectId: 'p1', hostId: 'local' };
+  const wtRow = { id: 'w2', kind: 'worktree', name: 'feat', path: wt, branch: 'feat', project: 'app', projectId: 'p1', hostId: 'local' };
+  const records = [usageRecord({ cwd: wt, input: 500 })];
+
+  let mock = mockOrca({ workspaces: () => ({ workspaces: [appRow, wtRow], truncated: false }) });
+  let worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, workspaceFile: file });
+  await worker.ready;
+  const first = await mock.handlers.get('usage.projects')({});
+  assert.equal(first.projects[0].archived, false);
+  assert.equal(first.projects[0].workspaces[0].archived, false);
+  await worker.stop();
+  const saved = JSON.parse(await fsp.readFile(file, 'utf8'));
+  assert.equal(saved.v, 1);
+  assert.deepEqual(saved.workspaces.map((workspace) => workspace.id).sort(), ['w1', 'w2']);
+
+  mock = mockOrca({ workspaces: () => ({ workspaces: [appRow], truncated: false }) });
+  worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, workspaceFile: file });
+  await worker.ready;
+  const second = await mock.handlers.get('usage.projects')({});
+  assert.equal(second.projects[0].archived, false);
+  assert.equal(second.projects[0].workspaces[0].archived, true);
+  assert.equal(second.projects[0].workspaces[0].name, 'feat');
+  assert.equal(second.archivedWorkspaceCount, 1);
+  await worker.stop();
+});
+
+test('a failed workspace list falls back to the saved map and is reported as stale', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'usage-projects-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const app = path.join(os.tmpdir(), 'proj-app');
+  const wt = path.join(os.tmpdir(), 'proj-app-wt');
+  const file = path.join(dir, 'workspaces-v1.json');
+  const rows = [
+    { id: 'w1', kind: 'worktree', name: 'main', path: app, branch: 'main', project: 'app', projectId: 'p1', hostId: 'local' },
+    { id: 'w2', kind: 'worktree', name: 'feat', path: wt, branch: 'feat', project: 'app', projectId: 'p1', hostId: 'local' },
+  ];
+  const records = [usageRecord({ cwd: app }), usageRecord({ cwd: wt, sessionId: 's2' })];
+  let mock = mockOrca({ workspaces: () => ({ workspaces: rows }) });
+  let worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, workspaceFile: file });
+  await worker.ready;
+  await mock.handlers.get('usage.projects')({});
+  await worker.stop();
+
+  mock = mockOrca({ workspaces: () => { throw new Error('workspace service down'); } });
+  worker = startWorker(mock.orca, fakeScanner(() => result(records)), { now: NOON, workspaceFile: file });
+  await worker.ready;
+  const projects = await mock.handlers.get('usage.projects')({});
+  assert.match(projects.workspaceError, /workspace service down/);
+  assert.equal(projects.projectCount, 1);
+  assert.equal(projects.projects[0].workspaces.length, 2);
+  await worker.stop();
+});
+
+test('usage.projects validates input, forces a rescan when asked, and reports a truncated list', async () => {
+  const mock = mockOrca({ workspaces: () => ({ workspaces: [], truncated: true }) });
+  const scanner = fakeScanner(() => result([usageRecord()]));
+  const worker = startWorker(mock.orca, scanner, { now: NOON, pollMs: 60_000 });
+  await worker.ready;
+  const handler = mock.handlers.get('usage.projects');
+  assert.equal((await handler({ refresh: true })).workspacesTruncated, true);
+  assert.ok(scanner.calls.order.includes('scan:force'));
+  await assert.rejects(handler({ refresh: 'yes' }), { code: 'invalid_params' });
+  await assert.rejects(handler({ range: 'nope' }), { code: 'invalid_params' });
+  await assert.rejects(handler({ hosts: [''] }), { code: 'invalid_params' });
+  await worker.stop();
+});
+
 test('the workspace list is cached for 30 s', async () => {
   const mock = mockOrca({ workspaces: () => ({ workspaces: [] }) });
   let at = NOON();
@@ -879,6 +997,45 @@ test('the workspace list is cached for 30 s', async () => {
   at = new Date(at.getTime() + 31_000);
   await handler({ scope: 'worktrees' });
   assert.equal(mock.callsTo('workspace.list').length, 2);
+  await worker.stop();
+});
+
+test('the project page answers from a stale workspace list and refreshes it in the background', async () => {
+  const path = '/work/a';
+  const mock = mockOrca({
+    focus: { workspaceId: 'w1', branch: 'main', displayName: 'main', terminals: [] },
+    workspaces: () => ({ workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', path, project: 'app', projectId: 'p1', hostId: 'local' }] }),
+  });
+  let at = NOON();
+  const worker = startWorker(mock.orca, fakeScanner(() => result([usageRecord({ cwd: path })])), { now: () => at, pollMs: 60_000 });
+  await worker.ready;
+  const handler = mock.handlers.get('usage.projects');
+  await handler({});
+  assert.equal(mock.callsTo('workspace.list').length, 1);
+  at = new Date(at.getTime() + 31_000);
+  const stale = await handler({});
+  assert.equal(stale.projectCount, 1, 'the cache answers before the background read finishes');
+  await waitFor(() => mock.callsTo('workspace.list').length === 2);
+  await handler({});
+  assert.equal(mock.callsTo('workspace.list').length, 2, 'the refreshed list is reused');
+  await worker.stop();
+});
+
+test('a focus change only refreshes the workspace list when the workspace is new', async () => {
+  const path = '/work/a';
+  const mock = mockOrca({
+    workspaces: () => ({ workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', path, project: 'app', projectId: 'p1', hostId: 'local' }] }),
+  });
+  const worker = startWorker(mock.orca, fakeScanner(() => result([usageRecord({ cwd: path })])), { now: NOON, pollMs: 60_000 });
+  await worker.ready;
+  const handler = mock.handlers.get('usage.projects');
+  await handler({});
+  mock.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'main', displayName: 'main', terminals: [] } });
+  await handler({});
+  assert.equal(mock.callsTo('workspace.list').length, 1, 'the known workspace keeps the cached list');
+  mock.emit('workspace.changed', { context: { workspaceId: 'w2', branch: 'new', displayName: 'new', terminals: [] } });
+  await handler({});
+  assert.equal(mock.callsTo('workspace.list').length, 2, 'an unknown workspace reads a fresh list');
   await worker.stop();
 });
 
@@ -968,7 +1125,29 @@ test('an agent finishing a turn triggers one forced local rescan after it settle
   await sleep(40);
   assert.equal(scanner.calls.order.length, before + 1, 'working does not rescan');
   await worker.stop();
-  assert.equal(mock.disposed, 1, 'subscription disposed on stop');
+  assert.equal(mock.disposed, 2, 'both subscriptions disposed on stop');
+});
+
+test('switching the focused workspace posts usage.focus only when the workspace changes', async () => {
+  const mock = mockOrca();
+  const worker = startWorker(mock.orca, fakeScanner(), { now: NOON, pollMs: 60_000 });
+  await worker.ready;
+  const focusPosts = () => mock.posts.filter(([name]) => name === 'usage.focus');
+  mock.emit('workspace.changed', { context: { workspaceId: 'a', branch: 'x', displayName: 'x', terminals: [] } });
+  assert.equal(focusPosts().length, 1);
+  assert.equal(focusPosts()[0][1].workspaceId, 'a');
+  mock.emit('workspace.changed', { context: { workspaceId: 'a', terminals: [{ id: 't' }] } });
+  assert.equal(focusPosts().length, 1, 'terminal churn in the same workspace does not notify');
+  mock.emit('workspace.changed', { context: { workspaceId: 'b' } });
+  assert.equal(focusPosts().length, 2);
+  mock.emit('workspace.changed', { context: null });
+  assert.equal(focusPosts().length, 3);
+  mock.emit('workspace.changed', { context: { branch: 'c', displayName: 'c' } });
+  assert.equal(focusPosts().length, 4, 'a context without an id is tracked by branch and name');
+  mock.emit('workspace.changed', { context: { branch: 'c', displayName: 'c' } });
+  assert.equal(focusPosts().length, 4);
+  await worker.stop();
+  assert.ok(mock.disposed >= 2, 'both event subscriptions are disposed');
 });
 
 test('statusText shows today tokens, cost and cache hit rate', async () => {
