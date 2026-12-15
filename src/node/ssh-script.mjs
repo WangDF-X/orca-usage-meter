@@ -7,7 +7,8 @@
 const RS = '\x1e';
 
 // Lists the *.jsonl transcripts only: compressed .jsonl.zst files are not listed or read over SSH.
-// Lists every transcript as `RS F <tab> kind <tab> size <tab> mtime <tab> path`, then `RS E`.
+// Lists every transcript as `RS F <tab> kind <tab> size <tab> mtime <tab> path`, then `RS T <tab> json`
+// Codex titles, then `RS E`.
 // GNU find has -printf; BSD/macOS find doesn't, so fall back to stat -f in batches.
 export const LIST_SCRIPT = [
   'LC_ALL=C; export LC_ALL',
@@ -42,6 +43,52 @@ export const LIST_SCRIPT = [
   '}',
   'roots_claude | list claude',
   'roots_codex | list codex',
+  // Codex titles are small JSONL lines; shell copy avoids starting Python on every listing.
+  'c="${CODEX_HOME:-$HOME/.codex}"',
+  'if [ -f "$c/session_index.jsonl" ]; then',
+  '  while IFS= read -r line; do',
+  "    printf '%sT\\t%s\\n' \"$RS\" \"$line\"",
+  '  done < "$c/session_index.jsonl"',
+  'fi',
+  // SQLite databases (OpenCode and Antigravity) list a stat key over db + -wal. No query here;
+  // the read script queries rows/titles only when this key changes.
+  'sqlite_one() {',
+  '  kind=$1; p=$2',
+  '  if [ "$GNU" = 1 ]; then',
+  '    main=$(stat -c "%.9Y:%s" "$p" 2>/dev/null) || return 0',
+  '    wal=$(stat -c "%.9Y:%s" "$p-wal" 2>/dev/null) || wal=""',
+  '  else',
+  '    main=$(stat -f "%m:%z" "$p" 2>/dev/null) || return 0',
+  '    wal=$(stat -f "%m:%z" "$p-wal" 2>/dev/null) || wal=""',
+  '  fi',
+  "  printf '%s%s\\t%s|%s\\t%s\\n' \"$RS\" \"$kind\" \"$main\" \"$wal\" \"$p\"",
+  '}',
+  'opencode_list() {',
+  '  root="${XDG_DATA_HOME:-$HOME/.local/share}/opencode"',
+  '  if [ -n "${OPENCODE_DB:-}" ]; then',
+  '    case "$OPENCODE_DB" in :memory:) return ;; esac',
+  '    case "$OPENCODE_DB" in /*) p="$OPENCODE_DB" ;; *) p="$root/$OPENCODE_DB" ;; esac',
+  '    sqlite_one O "$p"',
+  '    return',
+  '  fi',
+  '  [ -d "$root" ] || return 0',
+  '  for p in "$root"/opencode*.db; do',
+  '    [ -f "$p" ] || continue',
+  '    sqlite_one O "$p"',
+  '  done',
+  '}',
+  'opencode_list',
+  'antigravity_list() {',
+  '  root="$HOME/.gemini/antigravity-cli/conversations"',
+  '  [ -d "$root" ] || return 0',
+  '  for p in "$root"/*.db; do',
+  '    [ -f "$p" ] || continue',
+  '    base=${p##*/}',
+  "    printf '%s\\n' \"$base\" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[.]db$' || continue",
+  '    sqlite_one A "$p"',
+  '  done',
+  '}',
+  'antigravity_list',
   "printf '%sE\\n' \"$RS\"",
   '',
 ].join('\n');
@@ -67,6 +114,7 @@ function slim(l,   c, u, s) {
 // local parsers read, about a tenth of the bytes, which matters on slow links.
 const PY = String.raw`
 import json, os, sys
+from urllib.parse import quote
 RS = '\x1e'
 w = sys.stdout.buffer.write
 KEEP = ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'cache_creation')
@@ -93,11 +141,138 @@ def codex(o):
     if t == 'event_msg' and p.get('type') == 'token_count':
         return {'type': t, 'id': o.get('id'), 'timestamp': o.get('timestamp'), 'payload': {'id': p.get('id'), 'type': 'token_count', 'info': p.get('info')}}
     return None
+def opencode(cursor, path):
+    import sqlite3
+    con = sqlite3.connect('file:' + quote(path) + '?mode=ro', uri=True, timeout=2)
+    try:
+        con.execute('PRAGMA busy_timeout = 2000')
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if 'session_v2' in tables and 'session_message' in tables:
+            sql = """SELECT message.id, message.session_id, message.time_created, message.time_updated,
+                       json_extract(message.data, '$.model.id'), json_extract(message.data, '$.model.providerID'),
+                       json_extract(message.data, '$.tokens.input'), json_extract(message.data, '$.tokens.output'),
+                       json_extract(message.data, '$.tokens.reasoning'), json_extract(message.data, '$.tokens.cache.read'),
+                       json_extract(message.data, '$.tokens.cache.write'), session.directory
+                     FROM session_message AS message JOIN session_v2 AS session ON session.id = message.session_id
+                     WHERE message.type = 'assistant'
+                       AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)"""
+        elif 'session' in tables and 'message' in tables:
+            sql = """SELECT message.id, message.session_id, message.time_created, message.time_updated,
+                       json_extract(message.data, '$.modelID'), json_extract(message.data, '$.providerID'),
+                       json_extract(message.data, '$.tokens.input'), json_extract(message.data, '$.tokens.output'),
+                       json_extract(message.data, '$.tokens.reasoning'), json_extract(message.data, '$.tokens.cache.read'),
+                       json_extract(message.data, '$.tokens.cache.write'),
+                       coalesce(json_extract(message.data, '$.path.cwd'), session.directory)
+                     FROM message AS message JOIN session AS session ON session.id = message.session_id
+                     WHERE json_extract(message.data, '$.role') = 'assistant'"""
+        else:
+            raise ValueError('unsupported OpenCode schema')
+        if cursor > 0:
+            sql += ' AND message.time_updated >= ?'
+            rows = con.execute(sql, (cursor,))
+        else:
+            rows = con.execute(sql)
+        keys = ('i', 's', 't', 'u', 'm', 'p', 'in', 'out', 'r', 'cr', 'cw', 'd')
+        for row in rows:
+            w((json.dumps(dict(zip(keys, row)), separators=(',', ':'), ensure_ascii=False) + '\n').encode('utf-8', 'surrogatepass'))
+        for table in ('session_v2', 'session'):
+            try:
+                for i, title in con.execute('select id, title from ' + table):
+                    if isinstance(i, str) and i and isinstance(title, str) and title.strip():
+                        rec = {'provider': 'opencode', 'source': 'db', 'id': i, 'title': title}
+                        w((RS + 'T\t' + json.dumps(rec, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8', 'surrogatepass'))
+            except Exception:
+                pass
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+def antigravity(path):
+    import base64, sqlite3
+    def b64(value):
+        return base64.b64encode(bytes(value)).decode('ascii') if value is not None else None
+    con = sqlite3.connect('file:' + quote(path) + '?mode=ro', uri=True, timeout=2)
+    try:
+        con.execute('PRAGMA busy_timeout = 200')
+        con.execute('PRAGMA trusted_schema = OFF')
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if 'gen_metadata' not in tables:
+            raise ValueError('unsupported Antigravity database')
+        meta = None
+        if 'trajectory_metadata_blob' in tables:
+            row = con.execute("SELECT data FROM trajectory_metadata_blob WHERE id = 'main' AND length(data) <= 4194304").fetchone()
+            if row:
+                meta = b64(row[0])
+        try:
+            mtime = os.stat(path).st_mtime * 1000.0
+        except OSError:
+            mtime = None
+        w((json.dumps({'m': meta, 'time': mtime}, separators=(',', ':')) + '\n').encode('ascii'))
+        for idx, data in con.execute("SELECT idx, CASE WHEN length(data) <= 4194304 THEN data END AS data FROM gen_metadata ORDER BY idx").fetchall():
+            w((json.dumps({'g': idx, 'd': b64(data)}, separators=(',', ':')) + '\n').encode('ascii'))
+        if 'steps' in tables:
+            for row in con.execute("SELECT metadata FROM steps WHERE length(metadata) <= 4194304 ORDER BY idx").fetchall():
+                w((json.dumps({'s': 1, 'd': b64(row[0])}, separators=(',', ':')) + '\n').encode('ascii'))
+        session_id = os.path.basename(path)
+        if session_id.lower().endswith('.db'):
+            session_id = session_id[:-3].lower()
+        summaries = os.path.join(os.path.dirname(path), 'conversation_summaries.db')
+        try:
+            tcon = sqlite3.connect('file:' + quote(summaries) + '?mode=ro', uri=True, timeout=2)
+            try:
+                cols = {r[1] for r in tcon.execute('pragma table_info(conversation_summaries)')}
+                if 'conversation_id' in cols and ('title' in cols or 'preview' in cols):
+                    select = []
+                    if 'title' in cols:
+                        select.append('title')
+                    if 'preview' in cols:
+                        select.append('preview')
+                    row = tcon.execute('select ' + ', '.join(select) + ' from conversation_summaries where conversation_id = ?', (session_id,)).fetchone()
+                    if row:
+                        title = row[0] if 'title' in cols else None
+                        preview = row[-1] if 'preview' in cols else None
+                        def clean(value):
+                            return ' '.join(value.split()).strip() if isinstance(value, str) else ''
+                        text = clean(title)
+                        if not text:
+                            preview_text = clean(preview)
+                            if len(preview_text) > 20:
+                                preview_text = preview_text[:19].rstrip() + '…'
+                            text = preview_text
+                        if text:
+                            rec = {'provider': 'antigravity', 'source': 'db', 'id': session_id, 'title': text}
+                            w((RS + 'T\t' + json.dumps(rec, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8', 'surrogatepass'))
+            finally:
+                tcon.close()
+        except Exception:
+            pass
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 for job in sys.stdin.read().split('\n'):
     if not job:
         continue
     kind, off, sz, path = job.split('\t', 3)
     off, sz = int(off), int(sz)
+    if kind == 'opencode':
+        w((RS + 'B\t' + path + '\n').encode('utf-8', 'surrogateescape'))
+        try:
+            opencode(off, path)
+            w((RS + 'N\t0\n').encode())
+        except Exception:
+            w((RS + 'N\t-1\n').encode())
+        continue
+    if kind == 'antigravity':
+        w((RS + 'B\t' + path + '\n').encode('utf-8', 'surrogateescape'))
+        try:
+            antigravity(path)
+            w((RS + 'N\t0\n').encode())
+        except Exception:
+            w((RS + 'N\t-1\n').encode())
+        continue
     w((RS + 'B\t' + path + '\n').encode('utf-8', 'surrogateescape'))
     try:
         if os.stat(path).st_size < sz:
@@ -145,6 +320,7 @@ export function readScript(jobs) {
     `AWKP=${shq(AWK)}`,
     'one() {',
     '  p=$1; off=$2; sz=$3; n=$((sz - off))',
+    "  if [ \"$4\" = opencode ] || [ \"$4\" = antigravity ]; then printf '\\036B\\t%s\\n' \"$p\"; printf '\\036N\\t-1\\n'; return; fi",
     "  printf '\\036B\\t%s\\n' \"$p\"",
     // Unreadable, vanished or shrunk since the listing: -1 tells the caller to read it whole next time.
     "  if [ ! -r \"$p\" ]; then printf '\\036N\\t-1\\n'; return; fi",
@@ -168,7 +344,8 @@ export function readScript(jobs) {
   const calls = jobs.map((job) => {
     const off = Math.max(0, Math.floor(job.offset) || 0);
     const size = Math.max(0, Math.floor(job.size) || 0);
-    return { kind: job.kind === 'codex' ? 'codex' : 'claude', path: String(job.path), off, size };
+    const kind = job.kind === 'codex' ? 'codex' : job.kind === 'opencode' ? 'opencode' : job.kind === 'antigravity' ? 'antigravity' : 'claude';
+    return { kind, path: String(job.path), off, size };
   });
   // Paths with a newline can't be framed; they never come out of the listing either.
   const safe = calls.filter((c) => !c.path.includes('\n'));
@@ -204,10 +381,70 @@ export function parseListing(text) {
   return complete ? files : null;
 }
 
+// Parses `RS T` lines from a listing reply into a `provider\0sessionId` -> title map. Codex
+// session_index.jsonl wins over the threads table (and later index lines win); OpenCode reads
+// session_v2 first, then session, keeping the first title found.
+export function parseTitles(text) {
+  const codexIndex = new Map();
+  const codexThreads = new Map();
+  const opencode = new Map();
+  for (const raw of String(text).split('\n')) {
+    if (!raw.startsWith(`${RS}T\t`)) continue;
+    let row;
+    try {
+      row = JSON.parse(raw.slice(3));
+    } catch {
+      continue;
+    }
+    if (!row || typeof row !== 'object') continue;
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    const rawTitle = typeof row.title === 'string' ? row.title : typeof row.thread_name === 'string' ? row.thread_name : '';
+    const title = rawTitle.trim().replace(/\s+/g, ' ').slice(0, 200);
+    if (!id || !title) continue;
+    const provider = typeof row.provider === 'string' && row.provider ? row.provider : 'codex';
+    if (provider === 'opencode' || provider === 'antigravity') {
+      if (!opencode.has(`${provider}\u0000${id}`)) opencode.set(`${provider}\u0000${id}`, title);
+    } else if (provider === 'codex') {
+      if (row.source === 'threads') {
+        if (!codexThreads.has(id)) codexThreads.set(id, title);
+      } else codexIndex.set(id, title);
+    }
+  }
+  const out = new Map();
+  for (const [id, title] of codexIndex) out.set(`codex\0${id}`, title);
+  for (const [id, title] of codexThreads) if (!out.has(`codex\0${id}`)) out.set(`codex\0${id}`, title);
+  for (const [key, title] of opencode) out.set(key, title);
+  return out;
+}
+
+// SQLite database entries use their own line type because they carry a stat key rather than a
+// byte offset/size. Lines are `RS O|A <tab> db/wal stat key <tab> path`.
+function parseSqliteListing(text, tag, kind) {
+  const files = [];
+  for (const raw of String(text).split('\n')) {
+    if (!raw.startsWith(`${RS}${tag}\t`)) continue;
+    const parts = raw.slice(3).split('\t');
+    const key = parts[0];
+    const file = parts.slice(1).join('\t');
+    if (!key || !file) continue;
+    files.push({ kind, path: file, size: 0, key });
+  }
+  return files;
+}
+
+export function parseOpencodeListing(text) {
+  return parseSqliteListing(text, 'O', 'opencode');
+}
+
+export function parseAntigravityListing(text) {
+  return parseSqliteListing(text, 'A', 'antigravity');
+}
+
 // Incremental reader for readScript output. Feed it stdout text as it arrives; it calls
 // onLines(path, text) for kept lines (in order, possibly several times per file) and
-// onDone(path, bytes) when a file block ends. `end()` returns true when the final marker arrived.
-export function createReadParser({ onLines, onDone }) {
+// onDone(path, bytes) when a file block ends. `onTitle(jsonLine)` receives optional title
+// records emitted alongside a file. `end()` returns true when the final marker arrived.
+export function createReadParser({ onLines, onDone, onTitle }) {
   let buffer = '';
   let current = null;
   let pending = [];
@@ -237,6 +474,9 @@ export function createReadParser({ onLines, onDone }) {
             current = null;
           } else if (tag === 'E') {
             finished = true;
+          } else if (tag === 'T') {
+            flushLines();
+            onTitle?.(line.slice(3));
           }
           continue;
         }

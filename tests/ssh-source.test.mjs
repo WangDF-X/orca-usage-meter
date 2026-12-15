@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createSshSource, explain, sshArgs } from '../src/node/ssh-source.mjs';
-import { parseListing, createReadParser } from '../src/node/ssh-script.mjs';
+import { parseListing, parseTitles, createReadParser } from '../src/node/ssh-script.mjs';
+import { sessionKey } from '../src/core/sessions.mjs';
 import { parseCodexTranscript } from '../src/core/records.mjs';
 import { mergeTables } from '../src/core/record-store.mjs';
 import { tableFromRecords } from '../src/core/table.mjs';
@@ -61,7 +62,12 @@ test('sshArgs never allows prompts and ends option parsing before the host', () 
   const a = sshArgs('dev-box');
   assert.ok(a.includes('BatchMode=yes'));
   assert.equal(a[a.indexOf('--') + 1], 'dev-box');
+  const withPort = sshArgs('dev-box', { port: 2222 });
+  assert.equal(withPort[withPort.indexOf('-p') + 1], '2222');
+  assert.ok(withPort.indexOf('-p') < withPort.indexOf('--'));
   assert.throws(() => createSshSource({ host: '-oProxyCommand=evil' }), /invalid SSH host/);
+  assert.throws(() => createSshSource({ host: 'dev-box', port: 0 }), /invalid SSH port/);
+  assert.throws(() => createSshSource({ host: 'dev-box', port: 70000 }), /invalid SSH port/);
 });
 
 test('remote script lists and reads Claude and Codex transcripts', { skip: isWin }, async (t) => {
@@ -89,6 +95,137 @@ test('remote script lists and reads Claude and Codex transcripts', { skip: isWin
   assert.equal(JSON.parse(codex[0].key)[2], 'real-codex-session', 'the remote reader keeps the session_meta id');
   const big = claude.find((r) => r.key?.startsWith('m2'));
   assert.equal(big.output, 5, 'a slimmed line keeps its real usage, not the fake one in content');
+});
+
+test('remote Codex titles come from session_index.jsonl and reach the source result', { skip: isWin }, async (t) => {
+  const fx = await fixture(t);
+  const id = '01a24a47-bae4-7a73-b3fc-7aa02c93ea42';
+  await fsp.writeFile(path.join(fx.codex, 'rollout.jsonl'), `${JSON.stringify({ type: 'session_meta', timestamp: TS, payload: { id, cwd: '/srv/api' } })}\n`);
+  await fsp.writeFile(path.join(fx.home, '.codex', 'session_index.jsonl'), `${JSON.stringify({ id, thread_name: 'Previous title' })}\n${JSON.stringify({ id, thread_name: '集成 Codex 到 Orca' })}\n`);
+  const { source } = localSource(fx.home);
+  const result = await source.scan();
+  assert.equal(result.titles.get(sessionKey('codex', 'ssh:box', id)), '集成 Codex 到 Orca');
+});
+
+test('remote script reads OpenCode databases and their titles', { skip: isWin }, async (t) => {
+  const fx = await fixture(t);
+  const dir = path.join(fx.home, '.local', 'share', 'opencode');
+  await fsp.mkdir(dir, { recursive: true });
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  } catch {
+    t.skip('node:sqlite unavailable');
+    return;
+  }
+  const db = new DatabaseSync(path.join(dir, 'opencode.db'));
+  try {
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, fork_session_id TEXT, time_created INTEGER NOT NULL, title TEXT);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    `);
+    db.prepare('INSERT INTO session_v2 (id, directory, fork_session_id, time_created, title) VALUES (?, ?, NULL, ?, ?)').run('ses_remote', '/home/me/app', Date.now(), '远程 OpenCode 会话');
+    db.prepare('INSERT INTO session_message (id, session_id, type, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)').run(
+      'msg_remote', 'ses_remote', 'assistant', Date.now(), 100,
+      JSON.stringify({ model: { id: 'glm-5', providerID: 'opencode' }, tokens: { input: 12, output: 4, reasoning: 1, cache: { read: 5, write: 0 } } }),
+    );
+  } finally {
+    db.close();
+  }
+  const { source } = localSource(fx.home);
+  try {
+    const result = await source.scan();
+    const records = result.records.toRecords();
+    assert.equal(result.status.state, 'ok', result.status.message);
+    assert.equal(records.length, 1);
+    assert.deepEqual([records[0].provider, records[0].model, records[0].host, records[0].sessionId], ['opencode', 'opencode/glm-5', 'ssh:box', 'ses_remote']);
+    assert.deepEqual([records[0].input, records[0].output, records[0].cacheRead], [12, 5, 5]);
+    assert.equal(result.titles.get(sessionKey('opencode', 'ssh:box', 'ses_remote')), '远程 OpenCode 会话');
+  } finally {
+    await source.close();
+  }
+});
+
+test('remote script reads Antigravity conversations and titles', { skip: isWin }, async (t) => {
+  const fx = await fixture(t);
+  const dir = path.join(fx.home, '.gemini', 'antigravity-cli', 'conversations');
+  await fsp.mkdir(dir, { recursive: true });
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  } catch {
+    t.skip('node:sqlite unavailable');
+    return;
+  }
+  const sessionId = 'e9d4881f-16c2-45cf-a930-d7b709acd99d';
+  const first = new Date(2026, 9, 1, 10).getTime();
+  const varint = (value) => {
+    let n = value;
+    const bytes = [];
+    while (n >= 128) {
+      bytes.push((n % 128) + 128);
+      n = Math.floor(n / 128);
+    }
+    return Buffer.from([...bytes, n]);
+  };
+  const wire = (...fields) => Buffer.concat(fields.flatMap(([id, value]) => {
+    if (typeof value === 'number') return [varint(id * 8), varint(value)];
+    const bytes = Buffer.from(value);
+    return [varint(id * 8 + 2), varint(bytes.length), bytes];
+  }));
+  const stamp = (ms) => wire([1, ms / 1000]);
+  const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response-1']);
+  const generation = wire([1, wire(
+    [4, usage],
+    [19, 'gemini-4-hydrogen'],
+    [9, wire([4, stamp(first)])],
+    [11, wire([1, 5])],
+    [12, wire([1, 1])],
+  )]);
+  const metadata = wire([1, wire([1, 'file:///home/me/example-project'])], [2, stamp(first)]);
+  const db = new DatabaseSync(path.join(dir, `${sessionId}.db`));
+  try {
+    db.exec(`
+      CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB);
+      CREATE TABLE trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB);
+    `);
+    db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('main', metadata);
+    db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, generation);
+  } finally {
+    db.close();
+  }
+  const summaries = new DatabaseSync(path.join(dir, 'conversation_summaries.db'));
+  try {
+    summaries.exec('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, preview TEXT)');
+    summaries.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?)').run(sessionId, '远程 Antigravity 会话', 'preview');
+  } finally {
+    summaries.close();
+  }
+  const { source } = localSource(fx.home);
+  try {
+    const result = await source.scan();
+    const records = result.records.toRecords();
+    assert.equal(result.status.state, 'ok', result.status.message);
+    assert.equal(records.length, 1);
+    assert.deepEqual([records[0].provider, records[0].model, records[0].host, records[0].project, records[0].sessionId], ['antigravity', 'gemini-4-hydrogen', 'ssh:box', 'example-project', sessionId]);
+    assert.deepEqual([records[0].input, records[0].output, records[0].cacheRead, records[0].cacheWrite], [100, 20, 50, 7]);
+    assert.equal(result.titles.get(sessionKey('antigravity', 'ssh:box', sessionId)), '远程 Antigravity 会话');
+  } finally {
+    await source.close();
+  }
+});
+
+test('parseTitles prefers the index over threads and keeps the latest index entry', () => {
+  const lines = [
+    '\x1eT\t{"source":"index","id":"a","title":"old"}',
+    '\x1eT\t{"source":"index","id":"a","title":"new"}',
+    '\x1eT\t{"source":"threads","id":"a","title":"thread"}',
+    '\x1eT\t{"source":"threads","id":"b","title":"from threads"}',
+    '\x1eT\t{"id":"c","thread_name":"raw index line"}',
+    '\x1eT\t{"provider":"opencode","source":"db","id":"ses_1","title":"First"}',
+    '\x1eT\t{"provider":"opencode","source":"db","id":"ses_1","title":"Second"}',
+  ].join('\n');
+  assert.deepEqual([...parseTitles(lines)], [['codex\x00a', 'new'], ['codex\x00c', 'raw index line'], ['codex\x00b', 'from threads'], ['opencode\x00ses_1', 'First']]);
 });
 
 test('appended lines are read from the stored offset; unchanged files are not read', { skip: isWin }, async (t) => {

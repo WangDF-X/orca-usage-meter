@@ -95,79 +95,93 @@ export function createAntigravitySource({ platform, env, home, fs, names }) {
   }
 }
 
+// Pure decoder for one conversation's raw metadata blobs. Local SQLite reads and the SSH reader
+// both feed the same serialized (base64 in transit) blob fields here.
+export function readConversationBlobs({ metadata, gens = [], steps = [], mtime = NaN }, { names, platform, host = 'local', sessionId }) {
+  const meta = fields(metadata);
+  const createdAt = timestamp(meta?.get(2));
+  const cwd = folderPath(text(fields(meta?.get(1))?.get(1)), platform);
+  const project = pathFor(platform).basename(cwd);
+  const generations = [];
+  let skipped = 0;
+  for (const { idx, data } of gens) {
+    const generation = fields(data);
+    const model = fields(generation?.get(1));
+    const usage = fields(model?.get(4));
+    const input = count(usage, 2);
+    const output = count(usage, 3);
+    const cacheWrite = count(usage, 4);
+    const cacheRead = count(usage, 5);
+    const thinking = count(usage, 9);
+    const responseOutput = count(usage, 10);
+    if (model && !model.has(4)) continue; // generation without measured usage
+    if (![input, output, cacheWrite, cacheRead, thinking, responseOutput].every(Number.isFinite) || output !== thinking + responseOutput) {
+      skipped++;
+      continue;
+    }
+    if (input + output + cacheRead + cacheWrite === 0) continue;
+    generations.push({
+      idx, response: text(usage.get(11)), at: timestamp(fields(model.get(9))?.get(4)),
+      model: modelIdOf(model), input, output, cacheRead, cacheWrite,
+      durationMs: duration(model.get(11)), firstMs: duration(model.get(12)),
+    });
+  }
+  const needed = new Set(generations.filter((row) => row.response && (!row.at || !row.firstMs || !row.durationMs)).map(({ response }) => response));
+  const stepTimes = new Map();
+  if (needed.size) {
+    for (const metadata of steps) {
+      const step = fields(metadata);
+      const response = text(fields(step?.get(9))?.get(11));
+      if (!needed.has(response)) continue;
+      const at = timestamp(step.get(1));
+      if (at === null) continue;
+      const first = timestamp(step.get(6));
+      const ended = timestamp(step.get(7));
+      const prior = stepTimes.get(response);
+      if (!prior || (ended !== null && ended - at > (prior.durationMs ?? 0))) {
+        stepTimes.set(response, { at, firstMs: first > at ? first - at : null, durationMs: ended > at ? ended - at : null });
+      }
+    }
+  }
+  const table = new RecordTable(0, names);
+  let latestAt = 0;
+  let approximate = 0;
+  const performance = new Map();
+  for (const row of generations) {
+    const step = stepTimes.get(row.response);
+    const recordedAt = row.at ?? step?.at;
+    const at = recordedAt ?? createdAt ?? (validTime(mtime) ? mtime : null);
+    if (at === null) {
+      skipped++;
+      continue;
+    }
+    if (!recordedAt) approximate++;
+    latestAt = Math.max(latestAt, at);
+    const key = JSON.stringify(['antigravity', sessionId, row.response || row.idx]);
+    table.push(key, at, 'antigravity', row.model, project, sessionId, cwd, host, row.input, row.output, row.cacheRead, row.cacheWrite, 0);
+    const durationMs = row.durationMs ?? step?.durationMs;
+    const firstMs = row.firstMs ?? step?.firstMs;
+    const streamMs = firstMs > 0 && durationMs > firstMs ? durationMs - firstMs : null;
+    if (!performance.has(key)) performance.set(key, { durationMs, firstMs, streamMs, tokens: row.output });
+  }
+  table.frozen = true;
+  return { table, performance, skipped, approximate, latestAt };
+}
+
 function readConversation(DatabaseSync, path, names, platform, mtime, sessionId) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout = 200; PRAGMA trusted_schema = OFF');
     const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all().map(({ name }) => name));
     if (!tables.has('gen_metadata')) throw new Error('unsupported Antigravity database');
-    const table = new RecordTable(0, names);
     const metadata = tables.has('trajectory_metadata_blob')
-      ? fields(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main' AND length(data) <= ?").get(BLOB_LIMIT)?.data)
+      ? db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main' AND length(data) <= ?").get(BLOB_LIMIT)?.data ?? null
       : null;
-    const createdAt = timestamp(metadata?.get(2));
-    const cwd = folderPath(text(fields(metadata?.get(1))?.get(1)), platform);
-    const project = pathFor(platform).basename(cwd);
-    const generations = [];
-    let skipped = 0;
-    for (const { idx, model, usage } of generationMetadata(db)) {
-      const input = count(usage, 2);
-      const output = count(usage, 3);
-      const cacheWrite = count(usage, 4);
-      const cacheRead = count(usage, 5);
-      const thinking = count(usage, 9);
-      const responseOutput = count(usage, 10);
-      if (model && !model.has(4)) continue; // generation without measured usage
-      if (![input, output, cacheWrite, cacheRead, thinking, responseOutput].every(Number.isFinite) || output !== thinking + responseOutput) {
-        skipped++;
-        continue;
-      }
-      if (input + output + cacheRead + cacheWrite === 0) continue;
-      generations.push({
-        idx, response: text(usage.get(11)), at: timestamp(fields(model.get(9))?.get(4)),
-        model: modelIdOf(model), input, output, cacheRead, cacheWrite,
-        durationMs: duration(model.get(11)), firstMs: duration(model.get(12)),
-      });
-    }
-    const needed = new Set(generations.filter((row) => row.response && (!row.at || !row.firstMs || !row.durationMs)).map(({ response }) => response));
-    const stepTimes = new Map();
-    if (needed.size && tables.has('steps')) {
-      for (const { metadata } of db.prepare('SELECT metadata FROM steps WHERE length(metadata) <= ? ORDER BY idx').iterate(BLOB_LIMIT)) {
-        const step = fields(metadata);
-        const response = text(fields(step?.get(9))?.get(11));
-        if (!needed.has(response)) continue;
-        const at = timestamp(step.get(1));
-        if (at === null) continue;
-        const first = timestamp(step.get(6));
-        const ended = timestamp(step.get(7));
-        const prior = stepTimes.get(response);
-        if (!prior || (ended !== null && ended - at > (prior.durationMs ?? 0))) {
-          stepTimes.set(response, { at, firstMs: first > at ? first - at : null, durationMs: ended > at ? ended - at : null });
-        }
-      }
-    }
-    let latestAt = 0;
-    let approximate = 0;
-    const performance = new Map();
-    for (const row of generations) {
-      const step = stepTimes.get(row.response);
-      const recordedAt = row.at ?? step?.at;
-      const at = recordedAt ?? createdAt ?? (validTime(mtime) ? mtime : null);
-      if (at === null) {
-        skipped++;
-        continue;
-      }
-      if (!recordedAt) approximate++;
-      latestAt = Math.max(latestAt, at);
-      const key = JSON.stringify(['antigravity', sessionId, row.response || row.idx]);
-      table.push(key, at, 'antigravity', row.model, project, sessionId, cwd, 'local', row.input, row.output, row.cacheRead, row.cacheWrite, 0);
-      const durationMs = row.durationMs ?? step?.durationMs;
-      const firstMs = row.firstMs ?? step?.firstMs;
-      const streamMs = firstMs > 0 && durationMs > firstMs ? durationMs - firstMs : null;
-      if (!performance.has(key)) performance.set(key, { durationMs, firstMs, streamMs, tokens: row.output });
-    }
-    table.frozen = true;
-    return { table, performance, skipped, approximate, latestAt };
+    const gens = db.prepare('SELECT idx, CASE WHEN length(data) <= ? THEN data END AS data FROM gen_metadata ORDER BY idx').all(BLOB_LIMIT);
+    const steps = tables.has('steps')
+      ? db.prepare('SELECT metadata FROM steps WHERE length(metadata) <= ? ORDER BY idx').all(BLOB_LIMIT).map((row) => row.metadata)
+      : [];
+    return readConversationBlobs({ metadata, gens, steps, mtime }, { names, platform, host: 'local', sessionId });
   } finally {
     db.close();
   }

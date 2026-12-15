@@ -13,7 +13,8 @@
 </p>
 
 <p align="center">
-  <img src="images/screenshot-sidebar-zh.png" alt="Usage Meter 右侧栏：左侧是会话上下文占用，右侧是全局每日 Token 与费用趋势" width="900">
+  <img src="images/screenshot-sidebar.png" alt="Usage Meter 右侧栏：左侧是会话上下文占用，右侧是全局每日 Token 与费用趋势" width="900"><br>
+  <sub>截图使用英文界面；插件实际界面会跟随 Orca 的语言设置。</sub>
 </p>
 
 ## Usage Meter 是什么？
@@ -82,7 +83,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 ## 项目 — 跟随当前项目
 
 <p align="center">
-  <img src="images/screenshot-projects-zh.png" alt="项目页：时间范围、工作区筛选、每日趋势和各工作区用量" width="820">
+  <img src="images/screenshot-projects.png" alt="项目页：时间范围、工作区筛选、每日趋势和各工作区用量" width="820">
 </p>
 
 项目页自动跟随 Orca 当前聚焦的工作区，并显示该项目的用量：
@@ -95,7 +96,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 - **模型：** 查看项目用量主要来自哪些模型。
 
 <p align="center">
-  <img src="images/screenshot-project-workspace-zh.png" alt="项目页按工作区筛选：KPI、趋势和模型只统计所选工作区，表格行高亮" width="820">
+  <img src="images/screenshot-project-workspace.png" alt="项目页按工作区筛选：KPI、趋势和模型只统计所选工作区，表格行高亮" width="820">
 </p>
 
 选择工作区后，整个项目报告会切换到该工作区口径，表格中对应行会高亮。再次点击工作区名称即可回到全部工作区。
@@ -105,7 +106,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 ## 全局 — 查看所有用量
 
 <p align="center">
-  <img src="images/screenshot-overview-zh.png" alt="全局用量：Token 总量、预估费用、缓存命中率和每日图表" width="820">
+  <img src="images/screenshot-overview.png" alt="全局用量：Token 总量、预估费用、缓存命中率和每日图表" width="820">
 </p>
 
 全局页把所有来源和机器合并成一份报告：
@@ -117,13 +118,13 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 - 展开数据来源，查看状态或关闭某个目录。
 
 <p align="center">
-  <img src="images/screenshot-cost-zh.png" alt="每日 Token 与费用曲线、Token 构成、智能体和模型排行" width="820">
+  <img src="images/screenshot-cost.png" alt="每日 Token 与费用曲线、Token 构成、智能体和模型排行" width="820">
 </p>
 
 图表下方的 **Tokens** 和 **Cost** 开关可以只保留一个指标。构成区显示 Token 混合比例和各智能体占比；排行区可以按费用、Token、日期或名称排序。
 
 <p align="center">
-  <img src="images/screenshot-filters-zh.png" alt="全局筛选：Orca 工作树、智能体、模型、机器和缓存 Token" width="820">
+  <img src="images/screenshot-filters.png" alt="全局筛选：Orca 工作树、智能体、模型、机器和缓存 Token" width="820">
 </p>
 
 筛选器可以只看 Orca 工作树、指定智能体、部分模型、某台机器，或选择是否包含缓存 Token。
@@ -131,7 +132,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 页面最下方的数据来源说明会告诉你这些数字来自哪里。
 
 <p align="center">
-  <img src="images/screenshot-activity-zh.png" alt="26 周活动热力图、每日趋势和工作节奏" width="820">
+  <img src="images/screenshot-activity.png" alt="26 周活动热力图、每日趋势和工作节奏" width="820">
 </p>
 
 活动热力图适合看长期习惯；工作节奏按星期和小时展示用量，适合找出自己最常工作的时段。
@@ -139,7 +140,7 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 ## 价格与费用估算
 
 <p align="center">
-  <img src="images/screenshot-prices-zh.png" alt="价格浮层：当前价格来源和同步价格入口" width="820">
+  <img src="images/screenshot-prices.png" alt="价格浮层：当前价格来源和同步价格入口" width="820">
 </p>
 
 费用按公开 API 价格估算，可能与实际账单有差异，尤其是未定价模型和自定义模型。
@@ -189,8 +190,13 @@ Usage Meter 使用 Orca 的 **trusted-worker** 权限模式，安装前 Orca 会
 Usage Meter 会读取：
 
 - **Claude Code** 和 **Codex** 的会话记录；
-- 本机 **OpenCode** 和 **Antigravity CLI** 数据库；
-- 在 **Settings → Plugins → Usage Meter** 中添加的额外目录和 **Linux / macOS SSH 主机**。
+- 本机和 SSH 主机上的 **OpenCode**、**Antigravity CLI** 数据库；
+- Orca 中用于远程项目和远程 Orca 服务器的 **Linux / macOS SSH 主机**——会自动识别，不需要手工维护主机列表；
+- 在 **Settings → Plugins → Usage Meter** 中添加的额外目录和额外 SSH 主机。
+
+通过 Orca 打开远程项目后，对应的 SSH 主机会自动加入报告；项目页也会跟随当前聚焦的项目显示该项目的用量。
+
+远程 OpenCode 和 Antigravity CLI 通过主机上的 Python 3 和内置 `sqlite3` 模块读取；OpenCode 只读取新增或有变化的助手消息，两者都不会通过 SSH 复制整个数据库。
 
 展开全局页的 **数据来源**，可以查看状态或关闭某个目录。
 
@@ -202,7 +208,8 @@ Usage Meter 会读取：
 | --- | --- |
 | **看不到用量** | 打开「数据来源」，确认目录已被识别并启用，然后点击刷新。 |
 | **某个 Agent 没出现** | 确认它有本地会话记录，或把目录添加到额外目录。被关闭的来源仍会列出，但不计入统计。 |
-| **SSH 来源一直加载** | 检查主机名、密钥或 ssh-agent 登录方式，并确认远端是 Linux 或 macOS。暂不支持密码登录。 |
+| **SSH 主机上的 OpenCode 或 Antigravity CLI 没出现** | 确认远端有带 `sqlite3` 模块的 `python3`，并在「数据来源」中查看该主机状态。 |
+| **SSH 来源一直加载** | Orca 的 SSH 主机会自动识别；检查密钥或 ssh-agent 登录方式，并确认远端是 Linux 或 macOS。暂不支持密码登录。额外主机可在 **Settings → Plugins → Usage Meter** 中添加。 |
 | **切换时间范围后总量没变** | 这个项目在更早日期可能没有用量。Tokens 卡同时显示日均值，方便看出范围变化。 |
 | **费用和账单不一致** | 费用是按公开价格计算的估算值；未定价模型会被标记，也可以添加自定义价格。 |
 | **只统计输入/输出 Token** | 在全局页打开「筛选」，关闭「包含缓存 Token」。 |
@@ -213,7 +220,7 @@ Usage Meter 会读取：
 - **Orca：** 1.4.248 或更高版本。
 - **平台：** Windows、macOS 和 Linux。
 - **Agent：** Claude Code、Codex、OpenCode、Antigravity CLI；每个都是可选的。
-- **远程来源：** SSH 主机需要 Linux 或 macOS，只支持密钥或 ssh-agent 登录。
+- **远程来源：** SSH 主机需要 Linux 或 macOS，只支持密钥或 ssh-agent 登录。远程 OpenCode 和 Antigravity CLI 需要远端有带 `sqlite3` 的 Python 3。
 
 ## 更新日志
 

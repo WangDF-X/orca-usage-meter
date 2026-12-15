@@ -13,7 +13,8 @@
 </p>
 
 <p align="center">
-  <img src="images/screenshot-sidebar.png" alt="Usage Meter in Orca: session context usage beside global daily token and cost trends" width="900">
+  <img src="images/screenshot-sidebar.png" alt="Usage Meter in Orca: session context usage beside global daily token and cost trends" width="900"><br>
+  <sub>Screenshots use the English UI. The live panel follows Orca’s language setting.</sub>
 </p>
 
 ## What is Usage Meter?
@@ -189,8 +190,13 @@ Cache folder: `%LOCALAPPDATA%\orca-usage-insights` (Windows), `~/Library/Caches/
 Usage Meter reads:
 
 - **Claude Code** and **Codex** transcripts;
-- local **OpenCode** and **Antigravity CLI** databases;
-- optional extra folders and **Linux or macOS SSH hosts** added under **Settings → Plugins → Usage Meter**.
+- **OpenCode** and **Antigravity CLI** databases on this machine and on SSH hosts;
+- **Linux or macOS SSH hosts** that Orca already uses for remote projects and remote Orca servers — these are discovered automatically, with no host list to maintain;
+- optional extra folders and extra SSH hosts added under **Settings → Plugins → Usage Meter**.
+
+When you open a remote project through Orca, its SSH host is added to the report automatically, and the Projects view follows that project once it is focused.
+
+Remote OpenCode and Antigravity CLI reads use the host’s Python 3 and its built-in `sqlite3` module. OpenCode reads only new or changed assistant messages; neither database is copied over SSH.
 
 Open **Sources** in Global usage to check a source’s status or turn a folder off.
 
@@ -202,7 +208,8 @@ Usage is processed locally. Price requests only download public price lists; no 
 | --- | --- |
 | **No usage appears** | Open **Sources**, check that the folder is detected and enabled, then click **Refresh**. |
 | **An agent is missing** | Make sure that agent has local transcripts or is added as an extra folder. Disabled sources stay listed but are left out. |
-| **SSH source stays loading** | Check the host name, key or ssh-agent login, and that the remote machine is Linux or macOS. Passwords are not supported. |
+| **OpenCode or Antigravity CLI on an SSH host is missing** | Confirm the remote host has `python3` with the `sqlite3` module and check the host’s status in **Sources**. |
+| **SSH source stays loading** | Orca SSH hosts are detected automatically; check the key or ssh-agent login, and that the remote machine is Linux or macOS. Passwords are not supported. Extra hosts go in **Settings → Plugins → Usage Meter**. |
 | **Total does not change with the range** | The project may have no usage outside the shorter range. The Tokens card also shows a daily average. |
 | **Cost looks different from the bill** | Costs are estimates at public list prices. Unpriced models are marked; add custom prices if needed. |
 | **I only want input/output tokens** | Open **Filters** in Global usage and turn off **Include cache tokens**. |
@@ -213,7 +220,7 @@ Usage is processed locally. Price requests only download public price lists; no 
 - **Orca:** 1.4.248 or later.
 - **Platforms:** Windows, macOS and Linux.
 - **Agents:** Claude Code, Codex, OpenCode and Antigravity CLI; each is optional.
-- **Remote sources:** SSH hosts must run Linux or macOS; key or ssh-agent login only.
+- **Remote sources:** SSH hosts must run Linux or macOS; key or ssh-agent login only. Remote OpenCode and Antigravity CLI need Python 3 with `sqlite3` on the host.
 
 ## Changelog
 

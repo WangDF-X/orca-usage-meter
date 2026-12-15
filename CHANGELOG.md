@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## 1.0.1 — 2026-12-14
+
+### English
+
+- Reduced the plugin package by removing the duplicate Chinese README screenshots.
+- Both READMEs now use the same English UI screenshots; the visible UI still follows the Orca language setting.
+
+### 简体中文
+
+- 删除重复的中文 README 截图，减小插件包体积。
+- 中英文 README 统一使用英文界面截图；插件实际界面仍会跟随 Orca 的语言设置。
+
 ## 1.0.0 — 2026-12-14
 
 ### English
