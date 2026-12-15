@@ -83,6 +83,72 @@ export function createSessionIndex() {
   return { update, recent: recentSessions, summarize, parts: (key) => sessions.get(key)?.parts ?? [] };
 }
 
+function sessionChoice(meta, annotations, titles) {
+  const label = annotations.get(meta.key);
+  const title = titles?.get(meta.key) || meta.title || label?.title || '';
+  return { ...meta, title, open: Boolean(label) };
+}
+
+function latestStamp(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : -Infinity;
+}
+
+function normalizedLatestAt(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// All sessions with their title and open state, for the hierarchical picker.
+export function sessionChoices(recent, annotations, titles) {
+  return recent.map((meta) => sessionChoice(meta, annotations, titles));
+}
+
+// Machine -> project -> session groups for browsing. Newest activity sorts first at each level;
+// sessions inside a project keep open agents first, then newest activity.
+export function sessionMachines(choices) {
+  const groups = new Map();
+  for (const choice of choices) {
+    const host = typeof choice.host === 'string' && choice.host ? choice.host : 'local';
+    let group = groups.get(host);
+    if (!group) {
+      group = { host, sessions: 0, open: 0, projects: new Set(), latestAt: -Infinity };
+      groups.set(host, group);
+    }
+    group.sessions++;
+    if (choice.open) group.open++;
+    group.projects.add(choice.project || '');
+    group.latestAt = Math.max(group.latestAt, latestStamp(choice.latestAt));
+  }
+  return [...groups.values()]
+    .map(({ projects, ...group }) => ({ ...group, projects: projects.size, latestAt: normalizedLatestAt(group.latestAt) }))
+    .sort((a, b) => latestStamp(b.latestAt) - latestStamp(a.latestAt) || a.host.localeCompare(b.host));
+}
+
+export function sessionProjects(choices, host) {
+  const groups = new Map();
+  for (const choice of choices) {
+    if (choice.host !== host) continue;
+    const project = choice.project || '';
+    let group = groups.get(project);
+    if (!group) {
+      group = { host, project, sessions: 0, open: 0, latestAt: -Infinity };
+      groups.set(project, group);
+    }
+    group.sessions++;
+    if (choice.open) group.open++;
+    group.latestAt = Math.max(group.latestAt, latestStamp(choice.latestAt));
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, latestAt: normalizedLatestAt(group.latestAt) }))
+    .sort((a, b) => latestStamp(b.latestAt) - latestStamp(a.latestAt) || a.project.localeCompare(b.project));
+}
+
+export function sessionGroupChoices(choices, host, project) {
+  const wanted = project || '';
+  return choices
+    .filter((choice) => choice.host === host && (choice.project || '') === wanted)
+    .sort((a, b) => Number(b.open) - Number(a.open) || latestStamp(b.latestAt) - latestStamp(a.latestAt) || a.key.localeCompare(b.key));
+}
+
 export function searchSessionChoices(recent, annotations, query = '', offset = 0, titles) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = [];

@@ -276,13 +276,14 @@
       <form method="dialog"><button class="icon-btn" aria-label="Close" data-i18n-aria-label="sync.close">✕</button></form>
     </header>
     <label for="session-search" class="sr-only" data-i18n="session.searchLabel">Search sessions</label>
-    <input type="search" id="session-search" class="session-search" maxlength="300" autocomplete="off" autofocus placeholder="Search titles or projects" data-i18n-placeholder="session.search">
+    <input type="search" id="session-search" class="session-search" maxlength="300" autocomplete="off" autofocus placeholder="Search sessions, projects or machines" data-i18n-placeholder="session.search">
+    <nav id="session-path" class="session-path" aria-label="Session location" data-i18n-aria-label="session.pathLabel"></nav>
     <p id="session-picker-status" class="muted" role="status"></p>
     <div id="session-results" class="session-results"></div>
     <footer>
       <button type="button" id="session-clear" class="link-btn" data-i18n="session.clear">Clear selection</button>
-      <button type="button" id="session-prev" class="filter-btn" data-i18n="session.previous">Previous</button>
-      <button type="button" id="session-next" class="filter-btn" data-i18n="session.next">Next</button>
+      <button type="button" id="session-prev" class="filter-btn" data-i18n="session.previous" hidden>Previous</button>
+      <button type="button" id="session-next" class="filter-btn" data-i18n="session.next" hidden>Next</button>
     </footer>
   </dialog>
 

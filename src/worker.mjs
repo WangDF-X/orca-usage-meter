@@ -12,7 +12,15 @@ import { buildWorkspaceReport, usableWorkspacePath } from './core/workspaces.mjs
 
 import { normalizeQuery } from './core/query.mjs';
 import { createRecordStore } from './core/record-store.mjs';
-import { createSessionIndex, searchSessionChoices, sessionKey } from './core/sessions.mjs';
+import {
+  createSessionIndex,
+  searchSessionChoices,
+  sessionChoices,
+  sessionGroupChoices,
+  sessionKey,
+  sessionMachines,
+  sessionProjects,
+} from './core/sessions.mjs';
 import { asTable, distinctNames } from './core/table.mjs';
 import { zstdAvailable } from './node/zstd.mjs';
 import { cacheDir, homeDir, pathFor } from './node/paths.mjs';
@@ -199,15 +207,16 @@ export function startWorker(orca, scanner, {
     return { ...report, sources: gathered.statuses, ...(scope.scopeError ? { scopeError: scope.scopeError } : {}) };
   }
 
-  async function selectedSessions({ query, offset, selected, refresh }) {
+  async function selectedSessions({ query, offset, host, project, selected, refresh }) {
     // Reuse the startup scan without waiting for the status bar or a global report.
     if (refresh) await gather({ force: true, detach: false });
     else if (sessionFiles === null) await (pollScan ?? gather({ force: false, detach: false }));
-    if (query === undefined && !selected) return { selected: null };
+    const hosted = host !== undefined;
+    if (query === undefined && !hosted && !selected) return { selected: null };
     const localFiles = sessionFiles;
     const folders = sessionFolders;
-    const listing = query !== undefined;
-    const reload = refresh || (query === '' && offset === 0);
+    const listing = query !== undefined || hosted;
+    const reload = refresh || (query === '' && !hosted && offset === 0);
     const annotations = openSessionTitles(reload);
     const catalog = selected ? await priceBook.catalog() : null;
     sessionIndex ??= createSessionIndex();
@@ -239,8 +248,23 @@ export function startWorker(orca, scanner, {
       summary && sessionDetails.context(summary, parts, files, catalog),
       summary && sessionDetails.models(summary, parts, files, catalog),
     ]);
+    let picker = {};
+    if (listing) {
+      if (query !== undefined && query.trim()) {
+        picker = searchSessionChoices(recent, open, query, offset, titles);
+      } else {
+        const choices = sessionChoices(recent, open, titles);
+        if (!hosted) {
+          picker = { machines: sessionMachines(choices), total: choices.length };
+        } else if (project === undefined) {
+          picker = { host, projects: sessionProjects(choices, host), total: choices.length };
+        } else {
+          picker = { host, project, choices: sessionGroupChoices(choices, host, project), previousOffset: null, nextOffset: null };
+        }
+      }
+    }
     return {
-      ...(listing ? searchSessionChoices(recent, open, query, offset, titles) : {}),
+      ...picker,
       selected: summary ? { ...summary, ...(byModel ? { byModel } : {}), title: titles.get(summary.key) || open.get(summary.key)?.title || '', performance, context } : null,
     };
   }
@@ -1136,14 +1160,17 @@ function parseToggleInput(input) {
 function parseSessionsInput(input) {
   const body = input === undefined ? {} : input;
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw invalidParams('usage.sessions input must be an object');
-  const { query, offset = 0, selected, refresh = false } = body;
+  const { query, offset = 0, host, project, selected, refresh = false } = body;
   if (typeof refresh !== 'boolean') throw invalidParams('refresh must be a boolean');
   if (query !== undefined && (typeof query !== 'string' || query.length > 300)) throw invalidParams('query must be a string of at most 300 characters');
   if (!Number.isSafeInteger(offset) || offset < 0) throw invalidParams('offset must be a non-negative integer');
+  if (host !== undefined && (typeof host !== 'string' || host === '' || host.length > 512)) throw invalidParams('host must be a non-empty string of at most 512 characters');
+  if (project !== undefined && (typeof project !== 'string' || project.length > 2048)) throw invalidParams('project must be a string of at most 2048 characters');
+  if (project !== undefined && host === undefined) throw invalidParams('project requires host');
   if (selected !== undefined && (typeof selected !== 'string' || !selected || selected.length > 1500)) {
     throw invalidParams('selected must be a non-empty session key of at most 1500 characters');
   }
-  return { query, offset, selected, refresh };
+  return { query, offset, host, project, selected, refresh };
 }
 
 function parsePricesInput(input) {

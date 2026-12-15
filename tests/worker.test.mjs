@@ -616,6 +616,42 @@ test('Orca remote workspaces add their SSH host automatically, without configuri
   await worker.stop();
 });
 
+test('session picker lists machines, projects and group sessions with titles and open state', async (t) => {
+  const mock = mockOrca({ agents: [{ sessionId: 's1', agent: 'claude', title: 'Open session' }] });
+  const scanner = fakeScanner(() => result([
+    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's1', input: 100 }),
+    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's2', input: 200, ts: '2026-10-02T09:00:00Z' }),
+    usageRecord({ provider: 'codex', project: 'beta', sessionId: 's3', input: 300 }),
+    usageRecord({ provider: 'opencode', project: 'alpha', sessionId: 's4', input: 400, host: 'ssh:H20' }),
+  ]));
+  const worker = startWorker(mock.orca, scanner, { now: NOON, pollMs: 60_000 });
+  t.after(() => worker.stop());
+  await worker.ready;
+  const sessions = mock.handlers.get('usage.sessions');
+  const root = await sessions({ query: '' });
+  assert.equal(root.choices, undefined);
+  assert.deepEqual(root.machines.map(({ host, sessions: count, open, projects, latestAt }) => ({ host, count, open, projects, latestAt: Number.isFinite(latestAt) })), [
+    { host: 'local', count: 3, open: 1, projects: 2, latestAt: true },
+    { host: 'ssh:H20', count: 1, open: 0, projects: 1, latestAt: true },
+  ]);
+  assert.equal(root.total, 4);
+  const local = await sessions({ query: '', host: 'local' });
+  assert.deepEqual(local.projects.map(({ project, sessions: count, open }) => ({ project, count, open })), [
+    { project: 'alpha', count: 2, open: 1 },
+    { project: 'beta', count: 1, open: 0 },
+  ]);
+  const alpha = await sessions({ query: '', host: 'local', project: 'alpha' });
+  assert.deepEqual(alpha.choices.map(({ id, title, open }) => ({ id, title, open })), [
+    { id: 's1', title: 'Open session', open: true },
+    { id: 's2', title: '', open: false },
+  ]);
+  const remote = await sessions({ query: '', host: 'ssh:H20', project: 'alpha' });
+  assert.equal(remote.choices.length, 1);
+  assert.equal(remote.choices[0].host, 'ssh:H20');
+  await assert.rejects(sessions({ query: '', project: 'alpha' }), { code: 'invalid_params' });
+  await assert.rejects(sessions({ query: '', host: '' }), { code: 'invalid_params' });
+});
+
 test('remote Codex and OpenCode session titles from the SSH host appear in the picker and selected session', async (t) => {
   const id = '01a24a47-bae4-7a73-b3fc-7aa02c93ea42';
   const rawId = `rollout-2026-12-06T15-35-47-${id}`;

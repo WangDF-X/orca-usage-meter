@@ -364,29 +364,60 @@ test('a late report waits for visibility and rapid range changes draw only the f
   assert.equal(get('daily').writes, 2)
 })
 
-test('picker safely renders titles and the selected session stays independent of global filters', async () => {
+test('picker drills machine to project to session, searches across all, and safely renders titles', async () => {
   const session = { key: 'session-key', id: 'ses_123', provider: 'opencode', project: 'Console UI', model: 'gpt-5.4', host: 'ssh:devbox', latestAt: Date.now(), title: '<Refactor>', open: true }
+  const machine = { host: 'ssh:devbox', sessions: 1, open: 1, projects: 1, latestAt: session.latestAt }
+  const project = { host: 'ssh:devbox', project: 'Console UI', sessions: 1, open: 1, latestAt: session.latestAt }
   let composition = { injected: 10_000, instructionFiles: 3_000, toolCatalog: 2_000, messages: 15_000, replies: 2_000, tools: 30_000, compaction: 1_000 }
-  const { get, click, calls, settle, pluginEvents } = await mountPanel(undefined, undefined, ({ query, selected }) => ({
-    choices: query === undefined ? undefined : [session],
-    selected: selected ? {
-      ...session, input: 300, output: 200, cacheRead: 1000, total: 1500, costUsd: 0.12,
-      firstAt: session.latestAt - 300_000, records: 2,
-      activity: { unit: 'minute', width: 5, buckets: [{ at: session.latestAt - 300_000, total: 1000 }, { at: session.latestAt, total: 500 }] },
-      byModel: [{ model: 'opencode/gpt-5.4', provider: 'opencode', total: 1000, costUsd: 0.08 }, { model: 'opencode/gpt-5.3', total: 500, costUsd: 0.04 }],
-      performance: { kind: 'generation', sampleCount: 2, first: { value: 650, samples: 2 }, speed: { value: 125, samples: 1 }, duration: null },
-      context: {
-        latest: { tokens: 68_000, limit: 200_000 }, composition, compactions: 1,
-        turns: [{ number: 1, first: 51_000, peak: 84_000, compactions: 1 }, { number: 2, first: 68_000, peak: 68_000, compactions: 0 }],
+  const { get, click, calls, settle, pluginEvents } = await mountPanel(undefined, undefined, ({ query, host, project: projectName, selected }) => {
+    if (selected) return {
+      selected: {
+        ...session, input: 300, output: 200, cacheRead: 1000, total: 1500, costUsd: 0.12,
+        firstAt: session.latestAt - 300_000, records: 2,
+        activity: { unit: 'minute', width: 5, buckets: [{ at: session.latestAt - 300_000, total: 1000 }, { at: session.latestAt, total: 500 }] },
+        byModel: [{ model: 'opencode/gpt-5.4', provider: 'opencode', total: 1000, costUsd: 0.08 }, { model: 'opencode/gpt-5.3', total: 500, costUsd: 0.04 }],
+        performance: { kind: 'generation', sampleCount: 2, first: { value: 650, samples: 2 }, speed: { value: 125, samples: 1 }, duration: null },
+        context: {
+          latest: { tokens: 68_000, limit: 200_000 }, composition, compactions: 1,
+          turns: [{ number: 1, first: 51_000, peak: 84_000, compactions: 1 }, { number: 2, first: 68_000, peak: 68_000, compactions: 0 }],
+        },
       },
-    } : null,
-  }))
+    }
+    if (query && query.trim()) return { choices: [session], previousOffset: null, nextOffset: null }
+    if (host === undefined) return { machines: [machine] }
+    if (projectName === undefined) return { host, projects: [project] }
+    return { host, project: projectName, choices: [session], previousOffset: null, nextOffset: null }
+  })
   assert.equal(get('global-panel').hidden, true, 'session view is the default')
   get('session-choose').listeners.click()
   await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', offset: 0 } })
+  assert.match(get('session-results').innerHTML, /devbox/)
+  assert.match(get('session-results').innerHTML, /1 session[\s\S]*1 project[\s\S]*1 open now/)
+  assert.doesNotMatch(get('session-results').innerHTML, /&lt;Refactor&gt;/, 'sessions wait until a project is chosen')
+  click('session-results', { sessionDrill: 'machine', sessionHost: 'ssh:devbox' })
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', host: 'ssh:devbox' } })
+  assert.match(get('session-results').innerHTML, /Console UI/)
+  assert.match(get('session-path').innerHTML, /Machines.*devbox/)
+  click('session-results', { sessionDrill: 'project', sessionProject: 'Console UI' })
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', host: 'ssh:devbox', project: 'Console UI' } })
   assert.match(get('session-results').innerHTML, /&lt;Refactor&gt;/)
-  assert.match(get('session-results').innerHTML, /OpenCode.*Console UI/)
-  assert.doesNotMatch(get('session-results').innerHTML, /Open in this workspace|devbox|ses_123|gpt-5\.4/)
+  assert.match(get('session-results').innerHTML, /Open now/)
+  assert.match(get('session-results').innerHTML, /OpenCode/)
+  assert.doesNotMatch(get('session-results').innerHTML, /Console UI|ses_123|gpt-5\.4/)
+  assert.match(get('session-path').innerHTML, /Machines[\s\S]*devbox[\s\S]*Console UI/)
+  click('session-path', { sessionCrumb: 'machines' })
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', offset: 0 } })
+  get('session-search').value = 'ref'
+  get('session-search').listeners.input()
+  await new Promise((resolve) => setTimeout(resolve, 180))
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: 'ref', offset: 0 } })
+  assert.match(get('session-results').innerHTML, /&lt;Refactor&gt;/)
+  assert.match(get('session-results').innerHTML, /devbox › Console UI/)
   click('session-results', { sessionKey: session.key })
   await settle()
   assert.equal(get('session-picker').open, false)
