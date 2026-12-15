@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "usage-meter",
   "name": "Usage Meter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "execution": "trusted-worker",
   "description": "Track tokens, context usage and estimated API costs for Claude Code, Codex, OpenCode and Antigravity CLI. Inspect a session or compare usage by day, project, workspace, model and machine. Reads local records and optional SSH sources.",
   "author": {
@@ -72,7 +72,7 @@
       {
         "key": "sshHosts",
         "title": "SSH hosts",
-        "description": "One host per line: a name from ~/.ssh/config, or user@host. Key or ssh-agent login only; passwords are not supported. The remote must be Linux or macOS.",
+        "description": "Optional extra hosts not already in Orca. SSH targets, remote projects and SSH-tunneled Orca servers are discovered automatically. One host per line: a name from ~/.ssh/config, or user@host. Key or ssh-agent login only; passwords are not supported. The remote must be Linux or macOS.",
         "type": "string",
         "multiline": true,
         "default": "",

@@ -185,14 +185,16 @@ function fakeSsh({ onClose = () => {} } = {}) {
   const info = new Map();
   const gates = new Map();
   const records = new Map();
+  const titles = new Map();
   const entry = (host) => {
     if (!info.has(host)) info.set(host, { scans: [], closes: 0, state: 'loading', last: null, cacheFile: undefined });
     return info.get(host);
   };
-  const make = ({ host, name, cacheFile }) => {
+  const make = ({ host, name, cacheFile, port }) => {
     if (name !== undefined) entry(host).name = name;
     const rec = entry(host);
     rec.cacheFile = cacheFile;
+    rec.port = port;
     const status = () => ({
       id: `ssh:${host}`,
       kind: 'ssh',
@@ -214,7 +216,7 @@ function fakeSsh({ onClose = () => {} } = {}) {
         gates.delete(host);
         const finish = () => {
           rec.state = 'ok';
-          rec.last = { records: (records.get(host) ?? []).slice(), status: status(), changed: true };
+          rec.last = { records: (records.get(host) ?? []).slice(), status: status(), changed: true, titles: new Map(titles.get(host) ?? []) };
           return rec.last;
         };
         return gate ? gate.then(finish) : Promise.resolve(finish());
@@ -232,6 +234,7 @@ function fakeSsh({ onClose = () => {} } = {}) {
     info,
     hold: (host, gate) => gates.set(host, gate),
     setRecords: (host, list) => records.set(host, list),
+    setTitles: (host, list) => titles.set(host, list),
   };
 }
 
@@ -572,6 +575,143 @@ test('SSH hosts are trimmed and de-duplicated, and each gets a cache file under 
   assert.match(ssh.info.get('user@example.com').cacheFile, /ssh-v3-user_example\.com-[0-9a-f]{10}\.json$/);
   assert.equal(path.dirname(ssh.info.get('box').cacheFile), dir);
   assert.notEqual(ssh.info.get('user@example.com').cacheFile.replace('user@', 'user_'), ssh.info.get('box').cacheFile);
+  await worker.stop();
+});
+
+test('Orca remote workspaces add their SSH host automatically, without configuring sshHosts', async () => {
+  const remote = '/home/lusong/program/PddAvatar/webavatar';
+  const mock = mockOrca({
+    focus: { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] },
+    workspaces: () => ({
+      workspaces: [
+        { id: 'w-remote', kind: 'worktree', name: 'main', path: remote, branch: 'main', project: 'webavatar', projectId: 'p-remote', hostId: 'ssh:ssh-h20' },
+      ],
+      truncated: false,
+    }),
+  });
+  const ssh = fakeSsh();
+  ssh.setRecords('H20', [usageRecord({ host: 'ssh:H20', cwd: `${remote}/src`, sessionId: 'remote', input: 700 })]);
+  const discovered = [];
+  const worker = startWorker(mock.orca, fakeScanner(() => result([usageRecord()])), {
+    now: NOON,
+    pollMs: 60_000,
+    makeSshSource: ssh.make,
+    discoverHosts: async ({ workspaceRows }) => {
+      discovered.push(...workspaceRows);
+      return [{ key: 'auto:ssh-h20', name: 'H20', host: 'H20' }];
+    },
+  });
+  await worker.ready;
+  const report = await mock.handlers.get('usage.report')({});
+  assert.equal(discovered[0].hostId, 'ssh:ssh-h20', 'discovery receives the current workspace.list rows');
+  assert.equal(report.sources.find((source) => source.id === 'ssh:H20').state, 'ok');
+  assert.deepEqual(report.hosts, ['local', 'ssh:H20']);
+  assert.equal(report.totals.turns, 2);
+  const projects = await mock.handlers.get('usage.projects')({});
+  const project = projects.projects.find((entry) => entry.id === 'p-remote');
+  assert.equal(project.name, 'webavatar');
+  assert.equal(project.turns, 1);
+  assert.equal(project.total, 750);
+  assert.equal(projects.focused.path, remote);
+  await worker.stop();
+});
+
+test('remote Codex and OpenCode session titles from the SSH host appear in the picker and selected session', async (t) => {
+  const id = '01a24a47-bae4-7a73-b3fc-7aa02c93ea42';
+  const rawId = `rollout-2026-12-06T15-35-47-${id}`;
+  const opencodeId = 'ses_remote';
+  const mock = mockOrca({ settings: { sshHosts: 'H20' } });
+  const ssh = fakeSsh();
+  ssh.setRecords('H20', [
+    usageRecord({ provider: 'codex', model: 'gpt-6.2-sol', host: 'ssh:H20', sessionId: rawId, input: 700 }),
+    usageRecord({ provider: 'opencode', model: 'opencode/glm-5', host: 'ssh:H20', sessionId: opencodeId, input: 300 }),
+  ]);
+  ssh.setTitles('H20', [
+    [sessionKey('codex', 'ssh:H20', id), '集成 Codex 到 Orca'],
+    [sessionKey('opencode', 'ssh:H20', opencodeId), '远程 OpenCode 会话'],
+  ]);
+  const worker = startWorker(mock.orca, fakeScanner(), { now: NOON, pollMs: 60_000, makeSshSource: ssh.make });
+  t.after(() => worker.stop());
+  await worker.ready;
+  const sessions = mock.handlers.get('usage.sessions');
+  const choices = await sessions({ query: 'Orca' });
+  assert.equal(choices.choices.length, 1);
+  assert.equal(choices.choices[0].title, '集成 Codex 到 Orca');
+  const selected = await sessions({ selected: sessionKey('codex', 'ssh:H20', id) });
+  assert.equal(selected.selected.title, '集成 Codex 到 Orca');
+  const opencodeChoices = await sessions({ query: '远程 OpenCode' });
+  assert.equal(opencodeChoices.choices.length, 1);
+  assert.equal(opencodeChoices.choices[0].title, '远程 OpenCode 会话');
+  assert.equal((await sessions({ selected: sessionKey('opencode', 'ssh:H20', opencodeId) })).selected.title, '远程 OpenCode 会话');
+});
+
+test('a paired Orca server workspace is included in Projects and focused by its instance id', async () => {
+  const remote = '/home/lusong/program/PddAvatar/webavatar';
+  const instanceId = 'ff01ba67-1ede-4412-8863-7521e84f9c0f';
+  const mock = mockOrca({
+    focus: { workspaceId: `identity:wt2:runtime:env-h20:${instanceId}`, branch: 'main', displayName: 'main', terminals: [] },
+    workspaces: () => ({
+      workspaces: [{ id: 'w-local', kind: 'worktree', name: 'main', path: '/local/app', branch: 'main', project: 'local', projectId: 'p-local', hostId: 'local' }],
+      truncated: false,
+    }),
+  });
+  const ssh = fakeSsh();
+  ssh.setRecords('H20', [usageRecord({ host: 'ssh:H20', cwd: `${remote}/src`, sessionId: 'r1', input: 700 })]);
+  const worker = startWorker(mock.orca, fakeScanner(() => result([usageRecord()])), {
+    now: NOON,
+    pollMs: 60_000,
+    makeSshSource: ssh.make,
+    discoverHosts: async () => [{ key: 'auto:h20', name: 'H20', host: 'H20' }],
+    discoverRemoteWorkspaces: async () => [{
+      id: `identity:wt2:local:${instanceId}`,
+      instanceId,
+      path: remote,
+      kind: 'worktree',
+      name: 'main',
+      project: 'webavatar',
+      projectId: 'p-remote',
+      branch: 'main',
+      hostId: 'runtime:env-h20',
+    }],
+  });
+  await worker.ready;
+  const projects = await mock.handlers.get('usage.projects')({});
+  assert.equal(projects.focused.path, remote);
+  assert.equal(projects.focused.projectId, 'p-remote');
+  const project = projects.projects.find((entry) => entry.id === 'p-remote');
+  assert.equal(project.name, 'webavatar');
+  assert.equal(project.turns, 1);
+  assert.equal(project.total, 750);
+  mock.posts.length = 0;
+  mock.emit('workspace.changed', {
+    context: { workspaceId: `identity:wt2:runtime:env-h20:${instanceId}`, branch: 'main', displayName: 'main', terminals: [] },
+  });
+  const focusPosts = mock.posts.filter(([name]) => name === 'usage.focus');
+  assert.equal(focusPosts.length, 1);
+  assert.equal(mock.callsTo('workspace.list').length, 1, 'the known remote instance keeps the cached workspace list');
+  await worker.stop();
+});
+
+test('manual SSH hosts win over an automatically discovered copy, and custom ports are passed through', async () => {
+  const mock = mockOrca({ settings: { sshHosts: 'H20' } });
+  const ssh = fakeSsh();
+  let auto = [{ key: 'auto:ssh-h20', name: 'H20', host: 'H20' }];
+  const worker = startWorker(mock.orca, fakeScanner(), {
+    now: NOON,
+    pollMs: 60_000,
+    makeSshSource: ssh.make,
+    discoverHosts: async () => auto,
+  });
+  await worker.ready;
+  await mock.handlers.get('usage.report')({});
+  assert.deepEqual([...ssh.info.keys()], ['H20'], 'the same host is scanned once');
+  assert.equal(ssh.info.get('H20').name, 'H20');
+
+  auto = [{ key: 'auto:ssh-box', name: 'box', host: 'root@10.0.0.5', port: 2222 }];
+  mock.settings.sshHosts = '';
+  await mock.handlers.get('usage.report')({});
+  assert.equal(ssh.info.get('root@10.0.0.5').port, 2222);
+  assert.equal(ssh.info.get('H20').closes, 1, 'the host removed from Orca is closed');
   await worker.stop();
 });
 

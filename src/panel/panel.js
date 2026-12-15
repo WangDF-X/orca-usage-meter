@@ -1018,8 +1018,9 @@ function renderProjectView(r, project = null, workspace = null) {
   $('project-title').title = project.name
   const view = workspace || project
   const viewHost = workspace?.hostId || project.hostId
+  const viewHostLabel = workspace?.hostLabel || project.hostLabel || (viewHost ? hostLabel(viewHost) : t('projects.thisMachine'))
   const pills = [
-    `<span class="session-agent">${esc(viewHost ? hostLabel(viewHost) : t('projects.thisMachine'))}</span>`,
+    `<span class="session-agent">${esc(viewHostLabel)}</span>`,
     workspace
       ? `<span class="session-agent">${esc(workspace.name)}</span>`
       : `<span class="session-agent">${esc(t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) }))}</span>`,

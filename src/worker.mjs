@@ -17,6 +17,8 @@ import { asTable, distinctNames } from './core/table.mjs';
 import { zstdAvailable } from './node/zstd.mjs';
 import { cacheDir, homeDir, pathFor } from './node/paths.mjs';
 import { createPriceBook } from './node/price-book.mjs';
+import { discoverOrcaHosts } from './node/orca-targets.mjs';
+import { createRemoteWorkspaceDiscovery } from './node/orca-remote-workspaces.mjs';
 import { createScanner } from './node/scan.mjs';
 import { createSessionDetails } from './node/session-details.mjs';
 import { createSshSource } from './node/ssh-source.mjs';
@@ -29,7 +31,7 @@ const POLL_MS = 60_000;
 const SSH_WAIT_MS = 1_500;
 const WORKSPACE_TTL_MS = 30_000;
 const WORKSPACE_HISTORY_MAX = 500;
-const METADATA_FIELDS = ['id', 'kind', 'name', 'project', 'projectId', 'branch', 'hostId'];
+const METADATA_FIELDS = ['id', 'kind', 'name', 'project', 'projectId', 'branch', 'hostId', 'hostLabel', 'instanceId', 'remoteId', 'identityId'];
 const STATUS_ID = 'today';
 // A full GC follows SETTLE_MS after a pass this long.
 const HEAVY_MS = 1_000;
@@ -49,6 +51,8 @@ export default function activate(orca) {
     sshCacheDir: dir,
     priceDir: dir,
     workspaceFile: join(dir, 'workspaces-v1.json'),
+    discoverHosts: discoverOrcaHosts,
+    discoverRemoteWorkspaces: createRemoteWorkspaceDiscovery(),
   });
 }
 
@@ -85,6 +89,8 @@ export function startWorker(orca, scanner, {
   platform = process.platform,
   sshCacheDir,
   makeSshSource = createSshSource,
+  discoverHosts = null,
+  discoverRemoteWorkspaces = null,
   sshWaitMs = SSH_WAIT_MS,
   statusBar = true,
   // After an agent finishes, wait this long (transcripts are written just after) and rescan.
@@ -219,8 +225,13 @@ export function startWorker(orca, scanner, {
       nativeTitles = { files: localFiles, at, titles: sessionDetails.titles(localFiles, folders) };
     }
     // Restoring a selection must not open every unrelated Claude transcript for its title.
-    const labels = listing || reuseTitles ? nativeTitles.titles
-      : summary?.host === 'local' ? sessionDetails.titles(selectedFiles, summary.provider === 'codex' ? folders : [], { selectedId: summary.id }) : new Map();
+    const localLabels = listing || reuseTitles ? nativeTitles.titles
+      : summary?.host === 'local' ? sessionDetails.titles(selectedFiles, summary.provider === 'codex' ? folders : [], { selectedId: summary.id }) : Promise.resolve(new Map());
+    const labels = Promise.resolve(localLabels).then((local) => {
+      const remote = remoteSessionTitles();
+      if (!remote.size) return local ?? new Map();
+      return new Map([...remote, ...(local ?? [])]);
+    });
     const recent = listing ? sessionIndex.recent() : null;
     const [open, titles, performance, context, byModel] = await Promise.all([
       annotations, labels,
@@ -264,28 +275,56 @@ export function startWorker(orca, scanner, {
   // same id workspace.list uses, so the id match is authoritative; branch and display name are only a
   // fallback for older Orca versions.
   async function focusedWorkspace(rows) {
-    let context;
+    let context = null;
     try {
       context = await withTimeout(orca.host.call('workspace.readContext'), 1_500, 'workspace.readContext');
     } catch {
-      return null;
+      context = null;
     }
-    if (!context || typeof context !== 'object') return null;
-    const workspaceId = typeof context.workspaceId === 'string' ? context.workspaceId : null;
-    const branch = typeof context.branch === 'string' ? context.branch : null;
-    const displayName = typeof context.displayName === 'string' ? context.displayName : null;
-    const row = (workspaceId ? rows.find((workspace) => workspace.id === workspaceId) : null)
-      ?? rows.find((workspace) => workspace.branch && workspace.branch === branch
-        && (!displayName || workspace.name === displayName || lastPathSegment(workspace.path) === displayName))
-      ?? (branch ? rows.find((workspace) => workspace.branch === branch) : null);
-    if (!row) return { workspaceId, branch, displayName, projectId: null, path: null };
-    return {
-      workspaceId: workspaceId ?? row.id,
-      branch: row.branch ?? branch,
-      displayName: displayName ?? row.name,
+    const candidates = [];
+    if (lastFocusContext) candidates.push(lastFocusContext);
+    if (context && context !== lastFocusContext) candidates.push(context);
+    const describe = (candidate, row) => ({
+      workspaceId: candidate.workspaceId ?? row.id,
+      branch: candidate.branch ?? row.branch ?? null,
+      displayName: candidate.displayName ?? row.name ?? null,
       projectId: row.projectId ?? null,
       path: row.path,
+    });
+    // Strong identity first across every candidate, then the branch/name fallback for older contexts
+    // that carry no usable workspace id.
+    for (const candidate of candidates) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const id = typeof candidate.workspaceId === 'string' ? candidate.workspaceId : null;
+      if (!id) continue;
+      const row = rows.find((workspace) => workspaceIdentityMatches(workspace, candidate));
+      if (row) return describe(candidate, row);
+    }
+    for (const candidate of candidates) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const row = rows.find((workspace) => workspaceMatchesContext(workspace, candidate));
+      if (row) return describe(candidate, row);
+    }
+    const primary = candidates.find((candidate) => candidate && typeof candidate === 'object');
+    if (!primary) return null;
+    return {
+      workspaceId: typeof primary.workspaceId === 'string' ? primary.workspaceId : null,
+      branch: typeof primary.branch === 'string' ? primary.branch : null,
+      displayName: typeof primary.displayName === 'string' ? primary.displayName : null,
+      projectId: null,
+      path: null,
     };
+  }
+
+  // Titles collected by SSH sources (currently Codex's session_index/threads tables). Keys are the
+  // same provider/host/session keys the session index and picker use.
+  function remoteSessionTitles() {
+    const labels = new Map();
+    for (const entry of sources.values()) {
+      if (!(entry.titles instanceof Map)) continue;
+      for (const [key, title] of entry.titles) if (!labels.has(key)) labels.set(key, title);
+    }
+    return labels;
   }
 
   // Orca can name open agents in the focused workspace. Historical records stay searchable by
@@ -369,6 +408,9 @@ export function startWorker(orca, scanner, {
     let rows = [];
     let truncated = false;
     let error = null;
+    const remotePromise = discoverRemoteWorkspaces
+      ? Promise.resolve().then(() => discoverRemoteWorkspaces()).catch(() => [])
+      : Promise.resolve([]);
     try {
       const reply = await withTimeout(orca.host.call('workspace.list'), 2_000, 'workspace.list');
       rows = workspaceRowsOf(reply, platform);
@@ -376,13 +418,15 @@ export function startWorker(orca, scanner, {
     } catch (failure) {
       error = shortMessage(failure);
     }
+    const remoteRows = await remotePromise;
+    rows = mergeWorkspaceRows(rows, remoteRows, platform);
     const saved = await savedWorkspaces();
     if (error) {
       if (workspaceCache) {
         workspaceCache = { ...workspaceCache, at, error };
         return workspaceCache;
       }
-      workspaceCache = { at, rows: saved, truncated: false, error };
+      workspaceCache = { at, rows: mergeWorkspaceRows(saved, remoteRows, platform), truncated: false, error };
       return workspaceCache;
     }
     const current = new Set(rows.map((row) => workspacePathKey(row.path, platform)));
@@ -411,6 +455,10 @@ export function startWorker(orca, scanner, {
           projectId: typeof row.projectId === 'string' ? row.projectId : null,
           branch: typeof row.branch === 'string' ? row.branch : null,
           hostId: typeof row.hostId === 'string' ? row.hostId : null,
+          hostLabel: typeof row.hostLabel === 'string' ? row.hostLabel : null,
+          instanceId: typeof row.instanceId === 'string' ? row.instanceId : null,
+          remoteId: typeof row.remoteId === 'string' ? row.remoteId : null,
+          identityId: typeof row.identityId === 'string' ? row.identityId : null,
           seenAt: Number.isFinite(row.seenAt) ? row.seenAt : 0,
         }));
       })
@@ -527,13 +575,14 @@ export function startWorker(orca, scanner, {
       sources.delete(key);
       closeSource(entry.name, entry.source);
     }
-    for (const { name, host, key } of hosts) {
+    for (const { name, host, key, port } of hosts) {
       if (sources.has(key)) continue;
       try {
         // Readable prefix plus a hash, so 'a@b' and 'a_b' never share a cache file.
         const hash = createHash('sha256').update(host).digest('hex').slice(0, 10);
         const cacheFile = sshCacheDir ? join(sshCacheDir, `ssh-v3-${host.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 40)}-${hash}.json`) : undefined;
-        sources.set(key, { name, source: makeSshSource({ host, name, cacheFile }), records: [], files: [], run: null });
+        const options = { host, name, cacheFile, ...(port !== undefined ? { port } : {}) };
+        sources.set(key, { name, source: makeSshSource(options), records: [], files: [], titles: new Map(), run: null });
       } catch (error) {
         warnOnce(`SSH host "${name}" was skipped: ${shortMessage(error)}`);
       }
@@ -565,6 +614,7 @@ export function startWorker(orca, scanner, {
           const fresh = result.records !== entry.records;
           entry.records = result.records;
           entry.files = filesOf(result);
+          entry.titles = result.titles instanceof Map ? result.titles : new Map();
           return fresh && result.changed === true;
         },
         (error) => {
@@ -583,13 +633,51 @@ export function startWorker(orca, scanner, {
     return run;
   }
 
+  // Settings hosts come first; Orca's own remote projects and SSH-tunneled environments are added
+  // automatically. The same machine is never scanned twice, and duplicate display names get a suffix.
+  function hostsForScan(manual, auto) {
+    const list = [...manual];
+    const identity = (host, port) => `${String(host).toLowerCase()}\u0000${port === undefined || port === 22 ? '' : port}`;
+    const seen = new Set(list.map((entry) => identity(entry.host, entry.port)));
+    const names = new Set(list.map((entry) => entry.name));
+    for (const entry of auto ?? []) {
+      if (!entry || typeof entry.host !== 'string' || entry.host === '') continue;
+      const id = identity(entry.host, entry.port);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const base = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : entry.host;
+      let name = base;
+      if (names.has(name)) {
+        let n = 2;
+        while (names.has(`${base} (${n})`)) n++;
+        name = `${base} (${n})`;
+      }
+      names.add(name);
+      list.push({ name, host: entry.host, ...(entry.port !== undefined ? { port: entry.port } : {}), key: entry.key ?? `${name}=${entry.host}` });
+    }
+    return list;
+  }
+
   // Reads the settings, syncs the folders and hosts, and scans every source. The local scan is
   // awaited. SSH hosts get at most sshWaitMs; a host still running then is reported as loading. The
   // status bar poll (detach) never waits for SSH.
   async function gather({ force, detach, forceLocal = force }) {
     const config = await readConfig();
+    let autoHosts = [];
+    if (discoverHosts) {
+      try {
+        const listing = await workspaceTable({ allowStale: true });
+        autoHosts = await discoverHosts({
+          workspaceRows: listing.rows.filter((row) => !row.archived),
+          platform,
+          home,
+        });
+      } catch (error) {
+        warnOnce(`Orca SSH hosts were not discovered: ${shortMessage(error)}`);
+      }
+    }
     scanner.setExtraRoots({ claude: config.claude, codex: config.codex, disabled: config.disabled });
-    reconcile(config.hosts);
+    reconcile(hostsForScan(config.hosts, autoHosts));
     const hosts = [...sources];
     const runs = hosts.map(([host, entry]) => startSsh(host, entry, { force, detached: detach }));
     const sshWait = detach ? Promise.resolve() : waitUpTo(runs.map((run) => run.done), sshWaitMs);
@@ -749,10 +837,12 @@ export function startWorker(orca, scanner, {
   // Switching workspaces in Orca changes which project the Projects page should follow. Terminal
   // churn inside the same workspace is ignored, and the panel decides whether it is following.
   let focusedWorkspaceId = null;
+  let lastFocusContext = null;
   let focusSubscription = null;
   try {
     focusSubscription = orca.events?.on?.('workspace.changed', (event) => {
-      const context = event?.context
+      const context = event?.context ?? null
+      lastFocusContext = context && typeof context === 'object' ? context : null
       const id = typeof context?.workspaceId === 'string'
         ? context.workspaceId
         : context ? `${context.branch ?? ''}\u0000${context.displayName ?? ''}` : null
@@ -760,7 +850,7 @@ export function startWorker(orca, scanner, {
       focusedWorkspaceId = id
       // Only a workspace the cached list does not know needs a fresh read; ordinary focus changes
       // must not cost another workspace.list round trip.
-      if (!workspaceCache?.rows.some((workspace) => workspace.id === id)) workspaceCache = null
+      if (!workspaceCache?.rows.some((workspace) => workspaceIdentityMatches(workspace, context) || (!context?.workspaceId && workspaceMatchesContext(workspace, context)))) workspaceCache = null
       notify('usage.focus', { workspaceId: id, generatedAt: now().toISOString() })
     }) ?? null
   } catch (error) {
@@ -867,8 +957,9 @@ function workspaceRowsOf(reply, platform) {
     if (!row || typeof row.path !== 'string' || !usableWorkspacePath(row.path)) continue;
     const key = workspacePathKey(row.path, platform);
     if (byPath.has(key)) continue;
+    const id = typeof row.id === 'string' && row.id ? row.id : row.path;
     byPath.set(key, {
-      id: typeof row.id === 'string' && row.id ? row.id : row.path,
+      id,
       path: row.path,
       kind: row.kind === 'folder' ? 'folder' : 'worktree',
       name: typeof row.name === 'string' && row.name.trim() ? row.name : lastPathSegment(row.path),
@@ -876,9 +967,64 @@ function workspaceRowsOf(reply, platform) {
       projectId: typeof row.projectId === 'string' && row.projectId ? row.projectId : null,
       branch: typeof row.branch === 'string' && row.branch ? row.branch : null,
       hostId: typeof row.hostId === 'string' && row.hostId ? row.hostId : null,
+      hostLabel: typeof row.hostLabel === 'string' && row.hostLabel ? row.hostLabel : null,
+      instanceId: instanceIdFromId(id),
+      remoteId: null,
+      identityId: null,
     });
   }
   return [...byPath.values()];
+}
+
+// Adds paired Orca server workspaces to the local workspace.list rows without replacing a local row
+// for the same path. Remote rows carry instanceId so focus events can match them even when their
+// host-qualified workspace id differs from the remote server's own identity key.
+function mergeWorkspaceRows(base, extra, platform) {
+  const byPath = new Map(base.map((row) => [workspacePathKey(row.path, platform), row]));
+  for (const row of Array.isArray(extra) ? extra : []) {
+    if (!row || typeof row.path !== 'string' || !usableWorkspacePath(row.path)) continue;
+    const key = workspacePathKey(row.path, platform);
+    if (byPath.has(key)) continue;
+    byPath.set(key, {
+      id: typeof row.id === 'string' && row.id ? row.id : row.path,
+      instanceId: typeof row.instanceId === 'string' && row.instanceId ? row.instanceId : instanceIdFromId(row.id),
+      remoteId: typeof row.remoteId === 'string' && row.remoteId ? row.remoteId : null,
+      identityId: typeof row.identityId === 'string' && row.identityId ? row.identityId : null,
+      path: row.path,
+      kind: row.kind === 'folder' ? 'folder' : 'worktree',
+      name: typeof row.name === 'string' && row.name.trim() ? row.name : lastPathSegment(row.path),
+      project: typeof row.project === 'string' && row.project.trim() ? row.project : null,
+      projectId: typeof row.projectId === 'string' && row.projectId ? row.projectId : null,
+      branch: typeof row.branch === 'string' && row.branch ? row.branch : null,
+      hostId: typeof row.hostId === 'string' && row.hostId ? row.hostId : null,
+      hostLabel: typeof row.hostLabel === 'string' && row.hostLabel ? row.hostLabel : null,
+    });
+  }
+  return [...byPath.values()];
+}
+
+function instanceIdFromId(id) {
+  if (typeof id !== 'string') return null;
+  const match = /(?:^|:)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(id);
+  return match ? match[1] : null;
+}
+
+function workspaceIdentityMatches(row, context) {
+  const id = typeof context?.workspaceId === 'string' ? context.workspaceId : null;
+  if (!row || !id) return false;
+  if (row.id === id || row.remoteId === id || row.identityId === id) return true;
+  return Boolean(typeof row.instanceId === 'string' && row.instanceId && id.includes(row.instanceId));
+}
+
+function workspaceMatchesContext(row, context) {
+  if (!row || !context || typeof context !== 'object') return false;
+  if (workspaceIdentityMatches(row, context)) return true;
+  const branch = typeof context.branch === 'string' ? context.branch : null;
+  const displayName = typeof context.displayName === 'string' ? context.displayName : null;
+  if (branch && row.branch && row.branch === branch) {
+    if (!displayName || row.name === displayName || lastPathSegment(row.path) === displayName) return true;
+  }
+  return false;
 }
 
 function validSavedWorkspace(row) {

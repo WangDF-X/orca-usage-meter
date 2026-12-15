@@ -100,7 +100,7 @@ function readV2(db, table, rows, cursor) {
       ${cursor > 0 ? 'AND message.time_updated >= ?' : ''}
   `;
   const list = cursor > 0 ? db.prepare(sql).all(cursor) : db.prepare(sql).all();
-  return store(table, rows, cursor, list, (row) => row.directory);
+  return applyOpencodeRows(table, rows, cursor, list, { directoryOf: (row) => row.directory });
 }
 
 // Pre-2 installs. The flat model fields and the same nested token shape are still in the same file.
@@ -123,7 +123,7 @@ function readV1(db, table, rows, cursor) {
       ${cursor > 0 ? 'AND message.time_updated >= ?' : ''}
   `;
   const list = cursor > 0 ? db.prepare(sql).all(cursor) : db.prepare(sql).all();
-  return store(table, rows, cursor, list, (row) => row.cwd ?? row.directory);
+  return applyOpencodeRows(table, rows, cursor, list, { directoryOf: (row) => row.cwd ?? row.directory });
 }
 
 const V2 = { read: readV2, ids: "SELECT id FROM session_message WHERE type = 'assistant'" };
@@ -142,7 +142,7 @@ function anyDeleted(db, schema, rows) {
 // cursor's millisecond is never missed), and a row whose time_updated has not moved is skipped, so the
 // table only changes when a message did. Rows without a tokens object are still moved past, so a
 // streaming message is not queried again before it finishes.
-function store(table, rows, cursor, list, directoryOf) {
+export function applyOpencodeRows(table, rows, cursor, list, { host = 'local', directoryOf = (row) => row.directory ?? row.cwd } = {}) {
   let next = cursor;
   for (const row of list) {
     if (Number.isFinite(row.updated) && row.updated > next) next = row.updated;
@@ -161,7 +161,7 @@ function store(table, rows, cursor, list, directoryOf) {
       lastSegment(directory),
       row.sessionId,
       directory,
-      'local',
+      host,
       count(row.input),
       output,
       count(row.cacheRead),

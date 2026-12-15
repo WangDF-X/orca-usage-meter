@@ -6,8 +6,11 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createClaudeParser, createCodexParser } from '../core/records.mjs';
 import { createRecordStore } from '../core/record-store.mjs';
+import { sessionKey } from '../core/sessions.mjs';
 import { NameDict } from '../core/table.mjs';
-import { LIST_SCRIPT, createReadParser, parseListing, readScript } from './ssh-script.mjs';
+import { LIST_SCRIPT, createReadParser, parseAntigravityListing, parseListing, parseOpencodeListing, parseTitles, readScript } from './ssh-script.mjs';
+import { createAntigravitySshParser } from './ssh-antigravity.mjs';
+import { createOpencodeSshParser } from './ssh-opencode.mjs';
 
 const CACHE_VERSION = 5;
 // Version 3 held parser states as packed rows; the parsers convert them when restored. Codex entries from
@@ -15,13 +18,15 @@ const CACHE_VERSION = 5;
 const LEGACY_CACHE_VERSIONS = new Set([3, 4]);
 const SAVE_EVERY_MS = 30_000;
 
-export function sshArgs(host) {
+export function sshArgs(host, { port } = {}) {
+  const portArgs = port !== undefined ? ['-p', String(port)] : [];
   return [
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=8',
     '-o', 'ServerAliveInterval=15',
     '-o', 'ServerAliveCountMax=3',
     '-o', 'Compression=yes',
+    ...portArgs,
     '-T',
     '--',
     host,
@@ -34,8 +39,9 @@ export function createSshSource({
   // What the panel shows instead of the address; defaults to the host.
   name,
   cacheFile,
+  port,
   spawn = nodeSpawn,
-  command = (h) => ['ssh', sshArgs(h)],
+  command = (h) => ['ssh', sshArgs(h, { port })],
   env = process.env,
   fs = fsp,
   now = () => Date.now(),
@@ -49,11 +55,15 @@ export function createSshSource({
   if (typeof host !== 'string' || !/^[A-Za-z0-9_.%+\[\]:-]+(@[A-Za-z0-9_.%+\[\]:-]+)?$/.test(host) || host.startsWith('-')) {
     throw new Error(`invalid SSH host: ${host}`);
   }
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw new Error(`invalid SSH port: ${port}`);
+  }
   const label = typeof name === 'string' && name.trim() ? name.trim() : host;
   const id = `ssh:${label}`;
   // ssh's own messages can include the address; show the name instead.
   const hide = (msg) => (label === host ? msg : String(msg).split(host).join(label));
   let files = new Map(); // path -> { key, offset, kind, ctx, state, parser }
+  let sessionTitles = new Map(); // `provider\0sessionId` -> title from Codex/OpenCode indexes
   // This host's tables share a dictionary; `records` is their merge (the worker merges `sources`).
   const names = new NameDict();
   const store = createRecordStore({ names });
@@ -73,13 +83,13 @@ export function createSshSource({
     if (closed) return Promise.resolve({ records: [], status, changed: false });
     if (inFlight) return inFlight;
     if (!force && last && now() - last.at < minIntervalMs) return Promise.resolve(last.result);
-    inFlight = run().finally(() => {
+    inFlight = run(force).finally(() => {
       inFlight = null;
     });
     return inFlight;
   }
 
-  async function run() {
+  async function run(force = false) {
     const started = now();
     if (!loaded) {
       loaded = true;
@@ -87,14 +97,33 @@ export function createSshSource({
     }
     status = { ...status, state: last ? status.state : 'loading' };
     try {
-      const listing = parseListing((await exec(LIST_SCRIPT)).stdout);
+      const listingText = (await exec(LIST_SCRIPT)).stdout;
+      const listing = parseListing(listingText);
       if (!listing) throw new Error('the host stopped before listing every transcript');
+      // Listing carries Codex session_index titles; keep OpenCode titles fetched by the read script.
+      for (const key of [...sessionTitles.keys()]) if (key.startsWith('codex\u0000')) sessionTitles.delete(key);
+      for (const [key, title] of parseTitles(listingText)) sessionTitles.set(key, title);
+      const opencodeListing = parseOpencodeListing(listingText);
+      const antigravityListing = parseAntigravityListing(listingText);
       const seen = new Set();
       const jobs = [];
-      for (const file of listing) {
+      for (const file of [...listing, ...opencodeListing, ...antigravityListing]) {
         seen.add(file.path);
         const entry = files.get(file.path);
-        if (entry && entry.key === file.key) continue;
+        if (entry && entry.key === file.key && !(force && (file.kind === 'opencode' || file.kind === 'antigravity'))) continue;
+        if (file.kind === 'opencode' || file.kind === 'antigravity') {
+          // SQLite databases grow their -wal file and are queried whole (OpenCode incrementally
+          // from its cursor) rather than read from a byte offset. Refresh starts over.
+          let target = entry && entry.kind === file.kind && (file.kind === 'antigravity' || !force) ? entry : null;
+          if (!target) {
+            target = freshEntry(file);
+            files.set(file.path, target);
+          }
+          if (!target.parser) ensureParser(target);
+          target.pendingKey = file.key;
+          jobs.push({ path: file.path, kind: file.kind, offset: target.offset, size: 0 });
+          continue;
+        }
         // Same rule as the local scanner: a grown file is read from its stored offset; anything
         // else (new, shrunk, rewritten) is read from the start with a fresh parser.
         // A tail needs the entry's parser now: lines arrive before collect() would build it.
@@ -117,15 +146,20 @@ export function createSshSource({
       }
       if (changed && !closed) markDirty();
       const { sources, records, rows } = collect();
-      status = { id, kind: 'ssh', label, state: 'ok', files: listing.length, records: rows, lastScanAt: new Date(now()).toISOString(), ms: now() - started };
-      const result = { records, sources, status, changed };
+      status = { id, kind: 'ssh', label, state: 'ok', files: listing.length + opencodeListing.length + antigravityListing.length, records: rows, lastScanAt: new Date(now()).toISOString(), ms: now() - started };
+      const result = { records, sources, status, changed, titles: titleMap() };
       last = { at: now(), result };
       return result;
     } catch (error) {
       // A file whose read didn't finish may have pushed some lines without advancing its offset.
-      // Start it over so nothing is counted twice.
+      // Start it over so nothing is counted twice. OpenCode rows are keyed and replace in place, so
+      // a partial read can simply retry from the old cursor.
       for (const [p, e] of files) {
-        if ('pendingKey' in e) files.set(p, freshEntry({ path: p, kind: e.kind }));
+        if (!('pendingKey' in e)) continue;
+        if (e.kind === 'opencode' || e.kind === 'antigravity') {
+          e.parser?.discard?.();
+          delete e.pendingKey;
+        } else files.set(p, freshEntry({ path: p, kind: e.kind }));
       }
       const { sources, records, rows } = collect();
       status = {
@@ -133,24 +167,35 @@ export function createSshSource({
         lastScanAt: status.lastScanAt, ms: now() - started, message: hide(explain(error)),
       };
       // Keep showing what was pulled before; retry on the next scan instead of waiting out the interval.
-      const result = { records, sources, status, changed: false };
+      const result = { records, sources, status, changed: false, titles: titleMap() };
       last = null;
       return result;
     }
   }
 
   async function readFiles(jobs) {
+    const titleLines = [];
     const parser = createReadParser({
       onLines: (p, text) => files.get(p)?.parser?.push(text),
+      onTitle: (line) => titleLines.push(`\u001eT\t${line}`),
       onDone: (p, bytes) => {
         const entry = files.get(p);
         if (!entry) return;
         if (bytes < 0) {
           // Shrank, rewritten, vanished or unreadable since the listing: read it whole on the next scan.
-          files.set(p, { ...freshEntry({ path: p, kind: entry.kind }) });
+          if (entry.kind === 'opencode' || entry.kind === 'antigravity') {
+            entry.parser?.discard?.();
+            delete entry.pendingKey;
+          } else files.set(p, { ...freshEntry({ path: p, kind: entry.kind }) });
           return;
         }
-        entry.offset += bytes;
+        if (entry.kind === 'opencode') {
+          entry.offset = entry.parser?.cursor?.() ?? entry.offset;
+        } else if (entry.kind === 'antigravity') {
+          entry.parser?.finish?.();
+        } else {
+          entry.offset += bytes;
+        }
         entry.key = entry.pendingKey ?? null;
         delete entry.pendingKey;
       },
@@ -158,6 +203,9 @@ export function createSshSource({
     const { stdout } = await exec(readScript(jobs), (chunk) => parser.push(chunk), readIdleTimeoutMs);
     if (stdout !== undefined) parser.push(stdout);
     if (!parser.end()) throw new Error('the connection closed before every file was read');
+    if (titleLines.length) {
+      for (const [key, title] of parseTitles(titleLines.join('\n'))) sessionTitles.set(key, title);
+    }
   }
 
   // Runs one script over ssh. With onChunk, stdout is streamed to it and not kept.
@@ -235,13 +283,25 @@ export function createSshSource({
   }
 
   function freshEntry(file) {
+    if (file.kind === 'opencode') {
+      return { key: null, offset: 0, kind: 'opencode', ctx: {}, state: null, parser: createOpencodeSshParser({ host: id, names }) };
+    }
+    if (file.kind === 'antigravity') {
+      const sessionId = path.posix.basename(file.path).replace(/\.db$/i, '').toLowerCase();
+      const ctx = { sessionId };
+      return { key: null, offset: 0, kind: 'antigravity', ctx, state: null, parser: createAntigravitySshParser({ host: id, names, sessionId }) };
+    }
     const ctx = { sessionId: path.posix.basename(file.path).replace(/\.jsonl$/i, ''), project: path.posix.basename(path.posix.dirname(file.path)), host: id };
     return { key: null, offset: 0, kind: file.kind, ctx, state: null, parser: makeParser(file.kind, ctx) };
   }
 
   // Every row's host is this source's id; an older cache's state may name another, so restores are relabelled.
   function makeParser(kind, ctx, state) {
-    const parser = kind === 'claude' ? createClaudeParser(ctx, state, { names }) : createCodexParser(ctx, state, { names });
+    const parser = kind === 'opencode'
+      ? createOpencodeSshParser({ host: id, names, state })
+      : kind === 'antigravity'
+        ? createAntigravitySshParser({ host: id, names, sessionId: ctx?.sessionId ?? '', state })
+        : kind === 'claude' ? createClaudeParser(ctx, state, { names }) : createCodexParser(ctx, state, { names });
     if (state) {
       const table = parser.table();
       table.host.fill(names.id(id), 0, table.length);
@@ -272,6 +332,20 @@ export function createSshSource({
     return { sources, records: store.update(sources), rows };
   }
 
+  // Titles are keyed the same way as the worker's session picker: by provider, source id and the
+  // session id (Codex's UUID / OpenCode's ses_ id).
+  function titleMap() {
+    const out = new Map();
+    for (const [key, title] of sessionTitles) {
+      const split = key.indexOf('\u0000');
+      if (split <= 0) continue;
+      const provider = key.slice(0, split);
+      const sessionId = key.slice(split + 1);
+      out.set(sessionKey(provider, id, sessionId), title);
+    }
+    return out;
+  }
+
   async function loadCache() {
     if (!cacheFile) return;
     try {
@@ -279,9 +353,15 @@ export function createSshSource({
       const legacy = LEGACY_CACHE_VERSIONS.has(raw?.version);
       if ((raw?.version !== CACHE_VERSION && !legacy) || raw.host !== host || typeof raw.files !== 'object' || raw.files === null) return;
       for (const [p, e] of Object.entries(raw.files)) {
-        if (!e || (e.kind !== 'claude' && e.kind !== 'codex') || !Number.isSafeInteger(e.offset) || e.offset < 0 || !e.state || typeof e.state !== 'object') continue;
+        const validKind = e && (e.kind === 'claude' || e.kind === 'codex' || e.kind === 'opencode' || e.kind === 'antigravity');
+        if (!validKind || !Number.isSafeInteger(e.offset) || e.offset < 0 || !e.state || typeof e.state !== 'object') continue;
         if (legacy && e.kind === 'codex') continue;
         files.set(p, { key: typeof e.key === 'string' ? e.key : null, offset: e.offset, kind: e.kind, ctx: { ...e.ctx, host: id }, state: e.state, parser: null });
+      }
+      if (raw.titles && typeof raw.titles === 'object' && !Array.isArray(raw.titles)) {
+        for (const [key, title] of Object.entries(raw.titles)) {
+          if (typeof key === 'string' && key && typeof title === 'string' && title.trim()) sessionTitles.set(key, title);
+        }
       }
       if (files.size) status = { ...status, records: 0 };
       if (legacy) markDirty();
@@ -314,7 +394,7 @@ export function createSshSource({
     }
     await fs.mkdir(path.dirname(cacheFile), { recursive: true });
     const tmp = `${cacheFile}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify({ version: CACHE_VERSION, host, files: out }));
+    await fs.writeFile(tmp, JSON.stringify({ version: CACHE_VERSION, host, files: out, titles: Object.fromEntries(sessionTitles) }));
     await fs.rename(tmp, cacheFile);
   }
 

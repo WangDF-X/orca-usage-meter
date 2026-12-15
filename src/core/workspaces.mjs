@@ -155,6 +155,7 @@ export function buildWorkspaceReport(records, options = {}) {
         branch: typeof workspace.branch === 'string' ? workspace.branch : null,
         path: workspace.path,
         hostId: typeof workspace.hostId === 'string' ? workspace.hostId : null,
+        hostLabel: typeof workspace.hostLabel === 'string' && workspace.hostLabel ? workspace.hostLabel : null,
         archived: Boolean(workspace.archived),
       });
       workspaceBuckets.set(index, bucket);
@@ -174,6 +175,7 @@ export function buildWorkspaceReport(records, options = {}) {
         name,
         kind: workspace.kind === 'folder' && !projectId ? 'folder' : 'git',
         hostId: typeof workspace.hostId === 'string' ? workspace.hostId : null,
+        hostLabel: typeof workspace.hostLabel === 'string' && workspace.hostLabel ? workspace.hostLabel : null,
         archived: true,
         workspaces: [],
       });
@@ -224,6 +226,7 @@ export function buildWorkspaceReport(records, options = {}) {
           branch: entry.branch,
           path: entry.path,
           hostId: entry.hostId,
+          hostLabel: entry.hostLabel ?? null,
           archived: entry.archived,
           ...entryTotals,
           lastAt: Number.isFinite(entry.lastAt) ? new Date(entry.lastAt).toISOString() : null,
@@ -238,6 +241,7 @@ export function buildWorkspaceReport(records, options = {}) {
       name: bucket.name,
       kind: bucket.kind ?? null,
       hostId: bucket.hostId ?? null,
+      hostLabel: bucket.hostLabel ?? null,
       archived: Boolean(bucket.archived),
       path: bucket.path ?? null,
       ...totals,
