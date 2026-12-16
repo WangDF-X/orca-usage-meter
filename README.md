@@ -191,10 +191,10 @@ Usage Meter reads:
 
 - **Claude Code** and **Codex** transcripts;
 - **OpenCode** and **Antigravity CLI** databases on this machine and on SSH hosts;
-- **Linux or macOS SSH hosts** that Orca already uses for remote projects and remote Orca servers — these are discovered automatically, with no host list to maintain;
-- optional extra folders and extra SSH hosts added under **Settings → Plugins → Usage Meter**.
+- **Linux or macOS SSH hosts** that you add explicitly under **Settings → Plugins → Usage Meter** → **SSH hosts**, using a `~/.ssh/config` alias or `user@host`;
+- optional extra folders for local transcripts under the same settings.
 
-When you open a remote project through Orca, its SSH host is added to the report automatically, and the Projects view follows that project once it is focused.
+SSH scanning is opt-in: Usage Meter only connects to hosts and aliases listed in **SSH hosts**. To include usage from a remote project opened through Orca, add its SSH host or `~/.ssh/config` alias there.
 
 Remote session details, title fallbacks and OpenCode/Antigravity reads use the host’s Python 3 and its built-in `sqlite3` module. OpenCode reads only new or changed assistant messages; databases and transcripts are not copied over SSH.
 
@@ -209,7 +209,7 @@ Usage is processed locally. Price requests only download public price lists; no 
 | **No usage appears** | Open **Sources**, check that the folder is detected and enabled, then click **Refresh**. |
 | **An agent is missing** | Make sure that agent has local transcripts or is added as an extra folder. Disabled sources stay listed but are left out. |
 | **OpenCode or Antigravity CLI on an SSH host is missing** | Confirm the remote host has `python3` with the `sqlite3` module and check the host’s status in **Sources**. |
-| **SSH source stays loading** | Orca SSH hosts are detected automatically; check the key or ssh-agent login, and that the remote machine is Linux or macOS. Passwords are not supported. Extra hosts go in **Settings → Plugins → Usage Meter**. |
+| **SSH source stays loading** | Check that the host is listed under **Settings → Plugins → Usage Meter** → **SSH hosts** and that key or ssh-agent login works. The remote machine must be Linux or macOS; passwords are not supported. |
 | **Total does not change with the range** | The project may have no usage outside the shorter range. The Tokens card also shows a daily average. |
 | **Cost looks different from the bill** | Costs are estimates at public list prices. Unpriced models are marked; add custom prices if needed. |
 | **I only want input/output tokens** | Open **Filters** in Global usage and turn off **Include cache tokens**. |

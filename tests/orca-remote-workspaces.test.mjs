@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRemoteWorkspaceDiscovery } from '../src/node/orca-remote-workspaces.mjs';
+import { createRemoteWorkspaceDiscovery, defaultRunCli } from '../src/node/orca-remote-workspaces.mjs';
 
 async function fixture(t) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'orca-remote-ws-'));
@@ -55,7 +55,7 @@ test('paired Orca server workspaces are turned into runtime rows and cached', as
       ],
     };
   };
-  const discover = createRemoteWorkspaceDiscovery({ dataDir, runCli, ttlMs: 10_000, now: () => clock });
+  const discover = createRemoteWorkspaceDiscovery({ platform: 'linux', env: {}, dataDir, runCli, ttlMs: 10_000, now: () => clock });
   const rows = await discover();
   assert.deepEqual(rows, [
     {
@@ -106,7 +106,7 @@ test('environments without a used session or deployment are not queried', async 
   await writeEnvironment(dataDir);
   await fsp.writeFile(path.join(dataDir, 'orca-environment-sidecar.json'), JSON.stringify({ version: 1, entries: {} }));
   let called = 0;
-  const discover = createRemoteWorkspaceDiscovery({ dataDir, runCli: async () => { called++; return {}; } });
+  const discover = createRemoteWorkspaceDiscovery({ platform: 'linux', env: {}, dataDir, runCli: async () => { called++; return {}; } });
   assert.deepEqual(await discover(), []);
   assert.equal(called, 0);
 });
@@ -115,8 +115,64 @@ test('a failed CLI call leaves local usage alone and returns no remote rows', as
   const dataDir = await fixture(t);
   await writeEnvironment(dataDir);
   const discover = createRemoteWorkspaceDiscovery({
-    dataDir,
+    platform: 'linux', env: {}, dataDir,
     runCli: async () => { throw new Error('orca CLI unavailable'); },
   });
   assert.deepEqual(await discover(), []);
+});
+
+test('Windows invokes a resolved orca.exe without a shell and rejects unsafe environment ids', async (t) => {
+  const dataDir = await fixture(t);
+  await fsp.writeFile(path.join(dataDir, 'orca-environments.json'), JSON.stringify({
+    version: 1,
+    environments: [
+      { id: 'env-safe', name: 'Safe', connectionDependency: 'ssh-tunnel' },
+      { id: 'env&calc', name: 'Bad', connectionDependency: 'ssh-tunnel' },
+    ],
+  }));
+  await fsp.writeFile(path.join(dataDir, 'orca-environment-sidecar.json'), JSON.stringify({
+    version: 1,
+    entries: { 'env-safe': {}, 'env&calc': {} },
+  }));
+  const exe = path.win32.join('C:\\Users\\me\\AppData\\Local', 'Programs', 'orca', 'resources', 'bin', 'orca.exe');
+  const calls = [];
+  const discover = createRemoteWorkspaceDiscovery({
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', PATH: '' },
+    dataDir,
+    existsSync: (candidate) => candidate === exe,
+    runCli: async (command, args, options) => {
+      calls.push({ command, args, options });
+      return args[0] === 'worktree' ? { worktrees: [] } : { setups: [] };
+    },
+  });
+  assert.deepEqual(await discover(), []);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((call) => call.command === exe));
+  assert.ok(calls.every((call) => call.options.shell === undefined));
+  assert.deepEqual(calls.map((call) => call.args), [
+    ['worktree', 'list', '--environment', 'env-safe', '--json'],
+    ['project', 'setups', '--environment', 'env-safe', '--json'],
+  ]);
+});
+
+test('Windows without orca.exe never falls back to a shell or .cmd shim', async (t) => {
+  const dataDir = await fixture(t);
+  await writeEnvironment(dataDir);
+  let called = 0;
+  const discover = createRemoteWorkspaceDiscovery({
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', PATH: '' },
+    dataDir,
+    existsSync: (candidate) => candidate.endsWith('orca.cmd'),
+    runCli: async () => { called++; return {}; },
+  });
+  assert.deepEqual(await discover(), []);
+  assert.equal(called, 0);
+});
+
+test('defaultRunCli passes arguments literally without cmd.exe expansion', async () => {
+  const script = 'process.stdout.write(JSON.stringify({ok:true,result:process.argv.slice(1)}))';
+  const result = await defaultRunCli(process.execPath, ['-e', script, '%PATH%&|;'], { timeoutMs: 5_000, env: process.env });
+  assert.deepEqual(result, ['%PATH%&|;']);
 });

@@ -25,7 +25,6 @@ import { asTable, distinctNames } from './core/table.mjs';
 import { zstdAvailable } from './node/zstd.mjs';
 import { cacheDir, homeDir, pathFor } from './node/paths.mjs';
 import { createPriceBook } from './node/price-book.mjs';
-import { discoverOrcaHosts } from './node/orca-targets.mjs';
 import { createRemoteWorkspaceDiscovery } from './node/orca-remote-workspaces.mjs';
 import { createScanner } from './node/scan.mjs';
 import { createSessionDetails } from './node/session-details.mjs';
@@ -59,7 +58,6 @@ export default function activate(orca) {
     sshCacheDir: dir,
     priceDir: dir,
     workspaceFile: join(dir, 'workspaces-v1.json'),
-    discoverHosts: discoverOrcaHosts,
     discoverRemoteWorkspaces: createRemoteWorkspaceDiscovery(),
   });
 }
@@ -97,7 +95,6 @@ export function startWorker(orca, scanner, {
   platform = process.platform,
   sshCacheDir,
   makeSshSource = createSshSource,
-  discoverHosts = null,
   discoverRemoteWorkspaces = null,
   sshWaitMs = SSH_WAIT_MS,
   statusBar = true,
@@ -728,51 +725,14 @@ export function startWorker(orca, scanner, {
     return run;
   }
 
-  // Settings hosts come first; Orca's own remote projects and SSH-tunneled environments are added
-  // automatically. The same machine is never scanned twice, and duplicate display names get a suffix.
-  function hostsForScan(manual, auto) {
-    const list = [...manual];
-    const identity = (host, port) => `${String(host).toLowerCase()}\u0000${port === undefined || port === 22 ? '' : port}`;
-    const seen = new Set(list.map((entry) => identity(entry.host, entry.port)));
-    const names = new Set(list.map((entry) => entry.name));
-    for (const entry of auto ?? []) {
-      if (!entry || typeof entry.host !== 'string' || entry.host === '') continue;
-      const id = identity(entry.host, entry.port);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const base = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : entry.host;
-      let name = base;
-      if (names.has(name)) {
-        let n = 2;
-        while (names.has(`${base} (${n})`)) n++;
-        name = `${base} (${n})`;
-      }
-      names.add(name);
-      list.push({ name, host: entry.host, ...(entry.port !== undefined ? { port: entry.port } : {}), key: entry.key ?? `${name}=${entry.host}` });
-    }
-    return list;
-  }
-
-  // Reads the settings, syncs the folders and hosts, and scans every source. The local scan is
-  // awaited. SSH hosts get at most sshWaitMs; a host still running then is reported as loading. The
-  // status bar poll (detach) never waits for SSH.
+  // Reads the settings, syncs the folders and hosts, and scans every source. SSH hosts only come
+  // from the user's explicit sshHosts setting. The local scan is awaited. SSH hosts get at most
+  // sshWaitMs; a host still running then is reported as loading. The status bar poll (detach) never
+  // waits for SSH.
   async function gather({ force, detach, forceLocal = force }) {
     const config = await readConfig();
-    let autoHosts = [];
-    if (discoverHosts) {
-      try {
-        const listing = await workspaceTable({ allowStale: true });
-        autoHosts = await discoverHosts({
-          workspaceRows: listing.rows.filter((row) => !row.archived),
-          platform,
-          home,
-        });
-      } catch (error) {
-        warnOnce(`Orca SSH hosts were not discovered: ${shortMessage(error)}`);
-      }
-    }
     scanner.setExtraRoots({ claude: config.claude, codex: config.codex, disabled: config.disabled });
-    reconcile(hostsForScan(config.hosts, autoHosts));
+    reconcile(config.hosts);
     const hosts = [...sources];
     const runs = hosts.map(([host, entry]) => startSsh(host, entry, { force, detached: detach }));
     const sshWait = detach ? Promise.resolve() : waitUpTo(runs.map((run) => run.done), sshWaitMs);

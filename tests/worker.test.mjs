@@ -597,7 +597,7 @@ test('SSH hosts are trimmed and de-duplicated, and each gets a cache file under 
   await worker.stop();
 });
 
-test('Orca remote workspaces add their SSH host automatically, without configuring sshHosts', async () => {
+test('remote workspaces do not add SSH hosts unless the user configured sshHosts', async () => {
   const remote = '/home/lusong/program/PddAvatar/webavatar';
   const mock = mockOrca({
     focus: { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] },
@@ -610,28 +610,16 @@ test('Orca remote workspaces add their SSH host automatically, without configuri
   });
   const ssh = fakeSsh();
   ssh.setRecords('H20', [usageRecord({ host: 'ssh:H20', cwd: `${remote}/src`, sessionId: 'remote', input: 700 })]);
-  const discovered = [];
   const worker = startWorker(mock.orca, fakeScanner(() => result([usageRecord()])), {
     now: NOON,
     pollMs: 60_000,
     makeSshSource: ssh.make,
-    discoverHosts: async ({ workspaceRows }) => {
-      discovered.push(...workspaceRows);
-      return [{ key: 'auto:ssh-h20', name: 'H20', host: 'H20' }];
-    },
   });
   await worker.ready;
   const report = await mock.handlers.get('usage.report')({});
-  assert.equal(discovered[0].hostId, 'ssh:ssh-h20', 'discovery receives the current workspace.list rows');
-  assert.equal(report.sources.find((source) => source.id === 'ssh:H20').state, 'ok');
-  assert.deepEqual(report.hosts, ['local', 'ssh:H20']);
-  assert.equal(report.totals.turns, 2);
-  const projects = await mock.handlers.get('usage.projects')({});
-  const project = projects.projects.find((entry) => entry.id === 'p-remote');
-  assert.equal(project.name, 'webavatar');
-  assert.equal(project.turns, 1);
-  assert.equal(project.total, 750);
-  assert.equal(projects.focused.path, remote);
+  assert.deepEqual(report.hosts, ['local']);
+  assert.equal(ssh.info.size, 0, 'no SSH source is created without an explicit sshHosts entry');
+  assert.equal(report.totals.turns, 1);
   await worker.stop();
 });
 
@@ -759,6 +747,7 @@ test('a paired Orca server workspace is included in Projects and focused by its 
   const remote = '/home/lusong/program/PddAvatar/webavatar';
   const instanceId = 'ff01ba67-1ede-4412-8863-7521e84f9c0f';
   const mock = mockOrca({
+    settings: { sshHosts: 'H20' },
     focus: { workspaceId: `identity:wt2:runtime:env-h20:${instanceId}`, branch: 'main', displayName: 'main', terminals: [] },
     workspaces: () => ({
       workspaces: [{ id: 'w-local', kind: 'worktree', name: 'main', path: '/local/app', branch: 'main', project: 'local', projectId: 'p-local', hostId: 'local' }],
@@ -771,7 +760,6 @@ test('a paired Orca server workspace is included in Projects and focused by its 
     now: NOON,
     pollMs: 60_000,
     makeSshSource: ssh.make,
-    discoverHosts: async () => [{ key: 'auto:h20', name: 'H20', host: 'H20' }],
     discoverRemoteWorkspaces: async () => [{
       id: `identity:wt2:local:${instanceId}`,
       instanceId,
@@ -802,26 +790,25 @@ test('a paired Orca server workspace is included in Projects and focused by its 
   await worker.stop();
 });
 
-test('manual SSH hosts win over an automatically discovered copy, and custom ports are passed through', async () => {
+test('SSH sources follow the explicit sshHosts setting and close removed hosts', async () => {
   const mock = mockOrca({ settings: { sshHosts: 'H20' } });
   const ssh = fakeSsh();
-  let auto = [{ key: 'auto:ssh-h20', name: 'H20', host: 'H20' }];
-  const worker = startWorker(mock.orca, fakeScanner(), {
+  ssh.setRecords('H20', [usageRecord({ host: 'ssh:H20' })]);
+  const worker = startWorker(mock.orca, fakeScanner(() => result([usageRecord()])), {
     now: NOON,
     pollMs: 60_000,
     makeSshSource: ssh.make,
-    discoverHosts: async () => auto,
   });
   await worker.ready;
-  await mock.handlers.get('usage.report')({});
-  assert.deepEqual([...ssh.info.keys()], ['H20'], 'the same host is scanned once');
+  const report = await mock.handlers.get('usage.report')({});
+  assert.deepEqual([...ssh.info.keys()], ['H20']);
   assert.equal(ssh.info.get('H20').name, 'H20');
+  assert.deepEqual(report.hosts, ['local', 'ssh:H20']);
 
-  auto = [{ key: 'auto:ssh-box', name: 'box', host: 'root@10.0.0.5', port: 2222 }];
   mock.settings.sshHosts = '';
-  await mock.handlers.get('usage.report')({});
-  assert.equal(ssh.info.get('root@10.0.0.5').port, 2222);
-  assert.equal(ssh.info.get('H20').closes, 1, 'the host removed from Orca is closed');
+  const empty = await mock.handlers.get('usage.report')({});
+  assert.equal(ssh.info.get('H20').closes, 1, 'the host removed from settings is closed');
+  assert.deepEqual(empty.hosts, ['local']);
   await worker.stop();
 });
 

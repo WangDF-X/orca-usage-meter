@@ -6,20 +6,33 @@ import fsp from 'node:fs/promises';
 import { existsSync as defaultExistsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homeDir, pathFor } from './paths.mjs';
-import { orcaUserDataDir } from './orca-targets.mjs';
 
 const execFileAsync = promisify(execFile);
-const execAsync = promisify(exec);
 const DEFAULT_TTL_MS = 60_000;
 const DEFAULT_CLI_TIMEOUT_MS = 4_000;
+const ENVIRONMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 function nonEmpty(value) {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed === '' ? undefined : trimmed;
+}
+
+function validEnvironmentId(value) {
+  return typeof value === 'string' && ENVIRONMENT_ID_PATTERN.test(value);
+}
+
+export function orcaUserDataDir({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+  const p = pathFor(platform);
+  const base = homeDir({ platform, env, home });
+  const explicit = nonEmpty(env.ORCA_USER_DATA_PATH);
+  if (explicit) return explicit;
+  if (platform === 'darwin') return p.join(base, 'Library', 'Application Support', 'orca');
+  if (platform === 'win32') return p.join(nonEmpty(env.APPDATA) ?? p.join(base, 'AppData', 'Roaming'), 'orca');
+  return p.join(nonEmpty(env.XDG_CONFIG_HOME) ?? p.join(base, '.config'), 'orca');
 }
 
 async function readJson(file, fs) {
@@ -73,19 +86,27 @@ function environmentIdFromHostKey(key) {
   }
 }
 
+// Windows is resolved to a real orca.exe and always runs through execFile with an argument array.
+// `.cmd` shims are deliberately not invoked through cmd.exe, and no environment id reaches a shell.
 function cliCommand({ platform, env, existsSync }) {
-  if (platform === 'win32' && nonEmpty(env.LOCALAPPDATA)) {
-    const dir = pathFor(platform).join(env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin');
-    const exe = pathFor(platform).join(dir, 'orca.exe');
-    if (existsSync?.(exe)) return { command: exe, shell: false };
-    const cmd = pathFor(platform).join(dir, 'orca.cmd');
-    if (existsSync?.(cmd)) return { command: cmd, shell: true };
+  if (platform !== 'win32') return 'orca';
+  const p = pathFor(platform);
+  const candidates = [];
+  if (nonEmpty(env.LOCALAPPDATA)) {
+    candidates.push(p.join(env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe'));
   }
-  return { command: 'orca', shell: platform === 'win32' };
+  const pathEnv = nonEmpty(env.PATH) ?? nonEmpty(env.Path) ?? '';
+  for (const dir of pathEnv.split(p.delimiter)) {
+    if (dir) candidates.push(p.join(dir, 'orca.exe'));
+  }
+  for (const candidate of candidates) if (existsSync?.(candidate)) return candidate;
+  return null;
 }
 
-async function defaultRunCli(command, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS, env = process.env, platform = process.platform, shell } = {}) {
-  const useShell = shell ?? (platform === 'win32');
+export async function defaultRunCli(command, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS, env = process.env } = {}) {
+  if (typeof command !== 'string' || command === '' || !Array.isArray(args) || !args.every((arg) => typeof arg === 'string')) {
+    throw new Error('Invalid Orca CLI invocation');
+  }
   const options = {
     timeout: timeoutMs,
     windowsHide: true,
@@ -93,9 +114,7 @@ async function defaultRunCli(command, args, { timeoutMs = DEFAULT_CLI_TIMEOUT_MS
     encoding: 'utf8',
     env,
   };
-  const { stdout } = useShell
-    ? await execAsync([command, ...args.map((arg) => `"${String(arg).replace(/"/g, '\\"')}"`)].join(' '), { ...options, shell: true })
-    : await execFileAsync(command, args, options);
+  const { stdout } = await execFileAsync(command, args, options);
   const parsed = JSON.parse(stdout);
   if (parsed?.ok === false) throw new Error(parsed?.error?.message ?? 'Orca CLI request failed');
   return parsed?.result ?? parsed;
@@ -184,36 +203,40 @@ export function createRemoteWorkspaceDiscovery({
   const command = cliCommand({ platform, env, existsSync });
 
   async function load() {
+    if (!command) return [];
     const root = dataDir ?? orcaUserDataDir({ platform, env, home });
     const catalog = await readJson(path.join(root, 'orca-environments.json'), fs);
-    const environments = Array.isArray(catalog?.environments) ? catalog.environments.filter((e) => nonEmpty(e?.id)) : [];
+    const environments = Array.isArray(catalog?.environments)
+      ? catalog.environments.filter((e) => validEnvironmentId(nonEmpty(e?.id)))
+      : [];
     if (!environments.length) return [];
     const sidecar = await readJson(path.join(root, 'orca-environment-sidecar.json'), fs);
     const used = new Set();
     if (sidecar?.entries && typeof sidecar.entries === 'object') {
-      for (const id of Object.keys(sidecar.entries)) used.add(id);
+      for (const id of Object.keys(sidecar.entries)) if (validEnvironmentId(id)) used.add(id);
     }
     const index = await readJson(path.join(root, 'orca-profile-index.json'), fs);
     const profile = nonEmpty(index?.activeProfileId) ?? 'local-default';
+    // Local, read-only state read; no SSH is opened here. The Orca CLI performs any server access.
     const state = await readProfileState(root, profile, fs, sqlite);
     for (const domain of ['workspaceSessionsByHostId', 'remoteLayoutSnapshots']) {
       for (const key of Object.keys(state.get(domain) ?? {})) {
         const id = environmentIdFromHostKey(key);
-        if (id) used.add(id);
+        if (id && validEnvironmentId(id)) used.add(id);
       }
     }
-    const selected = environments.filter((environment) => used.has(nonEmpty(environment.id)));
+    const selected = environments.filter((environment) => used.has(environment.id));
     const groups = await Promise.all(selected.map(async (environment) => {
-      const id = nonEmpty(environment.id);
+      const id = environment.id;
       const [worktrees, setups] = await Promise.all([
-        runCli(command.command, ['worktree', 'list', '--environment', id, '--json'], { timeoutMs: cliTimeoutMs, env, platform, shell: command.shell })
+        runCli(command, ['worktree', 'list', '--environment', id, '--json'], { timeoutMs: cliTimeoutMs, env, platform })
           .then((result) => result?.worktrees ?? [])
           .catch(() => []),
-        runCli(command.command, ['project', 'setups', '--environment', id, '--json'], { timeoutMs: cliTimeoutMs, env, platform, shell: command.shell })
+        runCli(command, ['project', 'setups', '--environment', id, '--json'], { timeoutMs: cliTimeoutMs, env, platform })
           .then((result) => result?.setups ?? [])
           .catch(() => []),
       ]);
-      return remoteRowsFor({ ...environment, id }, worktrees, setups);
+      return remoteRowsFor(environment, worktrees, setups);
     }));
     return groups.flat();
   }

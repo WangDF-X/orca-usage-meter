@@ -191,10 +191,10 @@ Usage Meter 会读取：
 
 - **Claude Code** 和 **Codex** 的会话记录；
 - 本机和 SSH 主机上的 **OpenCode**、**Antigravity CLI** 数据库；
-- Orca 中用于远程项目和远程 Orca 服务器的 **Linux / macOS SSH 主机**——会自动识别，不需要手工维护主机列表；
-- 在 **Settings → Plugins → Usage Meter** 中添加的额外目录和额外 SSH 主机。
+- **Linux / macOS SSH 主机**：在 **Settings → Plugins → Usage Meter** 的 **SSH hosts** 中显式添加，填写 `~/.ssh/config` 别名或 `user@host`；
+- 在相同位置添加的本地会话记录额外目录。
 
-通过 Orca 打开远程项目后，对应的 SSH 主机会自动加入报告；项目页也会跟随当前聚焦的项目显示该项目的用量。
+SSH 扫描是显式开启的：Usage Meter 只会连接 **SSH hosts** 中列出的主机和别名。如果要统计通过 Orca 打开的远程项目，请把对应的 SSH 主机或 `~/.ssh/config` 别名添加到 **SSH hosts**。
 
 远程会话详情、标题回退以及 OpenCode/Antigravity 数据读取使用主机上的 Python 3 和内置 `sqlite3` 模块；OpenCode 只读取新增或有变化的助手消息，数据库和会话记录都不会通过 SSH 复制。
 
@@ -209,7 +209,7 @@ Usage Meter 会读取：
 | **看不到用量** | 打开「数据来源」，确认目录已被识别并启用，然后点击刷新。 |
 | **某个 Agent 没出现** | 确认它有本地会话记录，或把目录添加到额外目录。被关闭的来源仍会列出，但不计入统计。 |
 | **SSH 主机上的 OpenCode 或 Antigravity CLI 没出现** | 确认远端有带 `sqlite3` 模块的 `python3`，并在「数据来源」中查看该主机状态。 |
-| **SSH 来源一直加载** | Orca 的 SSH 主机会自动识别；检查密钥或 ssh-agent 登录方式，并确认远端是 Linux 或 macOS。暂不支持密码登录。额外主机可在 **Settings → Plugins → Usage Meter** 中添加。 |
+| **SSH 来源一直加载** | 确认主机已列在 **Settings → Plugins → Usage Meter** 的 **SSH hosts** 中，并且密钥或 ssh-agent 登录正常。远端需要是 Linux 或 macOS，暂不支持密码登录。 |
 | **切换时间范围后总量没变** | 这个项目在更早日期可能没有用量。Tokens 卡同时显示日均值，方便看出范围变化。 |
 | **费用和账单不一致** | 费用是按公开价格计算的估算值；未定价模型会被标记，也可以添加自定义价格。 |
 | **只统计输入/输出 Token** | 在全局页打开「筛选」，关闭「包含缓存 Token」。 |

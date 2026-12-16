@@ -72,7 +72,7 @@
       {
         "key": "sshHosts",
         "title": "SSH hosts",
-        "description": "Optional extra hosts not already in Orca. SSH targets, remote projects and SSH-tunneled Orca servers are discovered automatically. One host per line: a name from ~/.ssh/config, or user@host. Key or ssh-agent login only; passwords are not supported. The remote must be Linux or macOS.",
+        "description": "SSH hosts to scan for remote agent sessions. One host per line: a name from ~/.ssh/config, or user@host. Key or ssh-agent login only; passwords are not supported. The remote must be Linux or macOS.",
         "type": "string",
         "multiline": true,
         "default": "",
