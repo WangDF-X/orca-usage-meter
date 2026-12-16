@@ -355,6 +355,8 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .project-section .session-section-body { padding: 10px 4px 0; }
 .project-trend { min-width: 0; overflow: hidden; }
 .project-trend svg { max-width: 100%; height: auto; }
+.project-activity-bars { height: 56px; margin-top: 10px; }
+.project-activity-reading { margin-top: 9px; }
 .project-ws-table { min-width: 520px; }
 .project-ws-table td { white-space: nowrap; }
 .project-ws-table th:first-child,

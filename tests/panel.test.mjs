@@ -1064,6 +1064,55 @@ test('the workspace filter still exposes a project with one workspace', async ()
 })
 
 
+test('the project page shows an hourly token distribution for a one-day range', async () => {
+  const hourly = new Array(24).fill(0);
+  hourly[9] = 120_000;
+  hourly[14] = 200_000;
+  hourly[18] = 50_000;
+  const workspaceHourly = new Array(24).fill(0);
+  workspaceHourly[5] = 50_000;
+  workspaceHourly[13] = 200_000;
+  const { calls, get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, (input) => {
+    const report = sampleProjects(input.range);
+    if (input.range === '1d') {
+      report.startDate = '2026-11-03';
+      report.endDate = '2026-11-03';
+      for (const project of report.projects) {
+        project.hourly = hourly.slice();
+        for (const workspace of project.workspaces) workspace.hourly = workspaceHourly.slice();
+      }
+    }
+    return report;
+  });
+  click('dashboard-mode', { dashboardMode: 'projects' });
+  await settle();
+  assert.equal(get('project-trend-title').textContent, 'Daily tokens');
+  assert.match(get('project-trend').innerHTML, /<svg/);
+  click('project-ranges', { range: '1d' });
+  await settle();
+  assert.deepEqual(calls.at(-1), { name: 'usage.projects', input: { range: '1d', includeCache: true } });
+  assert.equal(get('project-trend-title').textContent, 'Today tokens by hour');
+  assert.match(get('project-trend-meta').textContent, /Nov 3 · 3 active hours/);
+  const html = get('project-trend').innerHTML;
+  assert.match(html, /class="session-activity-bars project-activity-bars"/);
+  assert.match(html, /--bars:24/);
+  assert.match(html, /09:00–10:00 · 120,000 tokens/);
+  assert.match(html, /14:00–15:00 · 200,000 tokens/);
+  assert.match(html, /style="--height:60\.0%"/);
+  assert.match(html, /class="recent" style="--height:25\.0%"/);
+  assert.match(html, /<dt>Latest<\/dt><dd>50k<\/dd>/);
+  assert.match(html, /<dt>Peak<\/dt><dd>200k<\/dd>/);
+  get('project-workspace').value = 'w3';
+  get('project-workspace').listeners.change({ target: { value: 'w3' } });
+  await settle();
+  assert.match(get('project-trend-meta').textContent, /Nov 3 · 2 active hours/);
+  assert.match(get('project-trend').innerHTML, /05:00–06:00 · 50,000 tokens/);
+  click('project-ranges', { range: '30d' });
+  await settle();
+  assert.equal(get('project-trend-title').textContent, 'Daily tokens');
+  assert.match(get('project-trend').innerHTML, /<svg/);
+});
+
 test('the project page requests a custom date range and keeps the range controls open', async () => {
   const { calls, get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => sampleProjects())
   click('dashboard-mode', { dashboardMode: 'projects' })

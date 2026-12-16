@@ -119,6 +119,36 @@ test('each workspace carries its own daily series and model ranking', () => {
   assert.deepEqual(feature.models.map((model) => [model.model, model.share]), [['gpt-5-codex', 1]]);
 });
 
+test('one-day reports carry 24 hourly buckets for projects and workspaces', () => {
+  const late = new Date(2026, 10, 3, 23, 30);
+  const records = [
+    rec(new Date(2026, 10, 3, 9, 15), { cwd: '/work/app', input: 400_000 }),
+    rec(new Date(2026, 10, 3, 14, 5), { cwd: '/work/app', input: 300_000 }),
+    rec(new Date(2026, 10, 3, 14, 30), { cwd: '/work/app-wt', sessionId: 's2', input: 200_000 }),
+    rec(new Date(2026, 10, 3, 22, 0), { cwd: '/somewhere/else', project: 'scratch', sessionId: 's3', input: 100_000 }),
+  ];
+  const options = { range: '1d', now: late, workspaces: [app, appWt, other] };
+  const report = buildWorkspaceReport(records, options);
+  const project = report.projects.find((entry) => entry.name === 'app');
+  assert.equal(project.hourly.length, 24);
+  assert.equal(project.hourly[9], 400_000);
+  assert.equal(project.hourly[14], 500_000);
+  assert.equal(project.hourly[15], 0);
+  const main = project.workspaces.find((workspace) => workspace.id === 'w-app');
+  const feature = project.workspaces.find((workspace) => workspace.id === 'w-wt');
+  assert.equal(main.hourly[9], 400_000);
+  assert.equal(main.hourly[14], 300_000);
+  assert.equal(feature.hourly[14], 200_000);
+  assert.equal(main.hourly.length, 24);
+  assert.deepEqual(report.projects.find((entry) => entry.name === 'site').hourly, new Array(24).fill(0));
+  const week = build(records, { now: late });
+  assert.equal('hourly' in week.projects.find((entry) => entry.name === 'app'), false);
+  const custom = buildWorkspaceReport(records, {
+    range: 'custom', startDate: '2026-11-03', endDate: '2026-11-03', now: late, workspaces: [app, appWt, other],
+  });
+  assert.equal(custom.projects.find((entry) => entry.name === 'app').hourly[14], 500_000);
+});
+
 test('models and agents are ranked inside a project with their share of it', () => {
   const r = build([
     rec(ago(0), { cwd: '/work/app', model: 'claude-opus-5-5', input: 900_000 }),
