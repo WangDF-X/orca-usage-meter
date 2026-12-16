@@ -362,6 +362,8 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .project-section .session-section-body { padding: 10px 4px 0; }
 .project-trend { min-width: 0; overflow: hidden; }
 .project-trend svg { max-width: 100%; height: auto; }
+.project-activity-bars { height: 56px; margin-top: 10px; }
+.project-activity-reading { margin-top: 9px; }
 .project-ws-table { min-width: 520px; }
 .project-ws-table td { white-space: nowrap; }
 .project-ws-table th:first-child,
@@ -1714,7 +1716,7 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
         </div>
       </div>
       <details class="session-section project-section project-section--trend" id="project-trend-section" open>
-        <summary><h3 data-i18n="projects.trend">Daily tokens</h3><span class="session-section-meta" id="project-trend-meta"></span></summary>
+        <summary><h3 id="project-trend-title" data-i18n="projects.trend">Daily tokens</h3><span class="session-section-meta" id="project-trend-meta"></span></summary>
         <div class="session-section-body"><div id="project-trend" class="project-trend"></div></div>
       </details>
       <details class="session-section project-section project-section--workspaces" id="project-ws-section" open>
@@ -2068,6 +2070,10 @@ const MESSAGES = {
     'projects.stale': 'Workspace list unavailable ({err}); showing the last known workspaces.',
     'projects.truncated': 'Orca returned a partial workspace list.',
     'projects.trend': 'Daily tokens',
+    'projects.trendToday': 'Today tokens by hour',
+    'projects.trendHourly': 'Tokens by hour',
+    'projects.activeHourOne': '1 active hour',
+    'projects.activeHourMany': '{count} active hours',
     'projects.folder': 'Folder',
     'projects.worktree': 'Worktree',
     'projects.thisMachine': 'This machine',
@@ -2511,6 +2517,10 @@ const MESSAGES = {
     'projects.stale': '工作区列表暂不可用（{err}），显示上次记录。',
     'projects.truncated': 'Orca 返回的工作区列表不完整。',
     'projects.trend': '每日 Token',
+    'projects.trendToday': '今日 Token 时段分布',
+    'projects.trendHourly': 'Token 时段分布',
+    'projects.activeHourOne': '1 个活跃小时',
+    'projects.activeHourMany': '{count} 个活跃小时',
     'projects.folder': '文件夹',
     'projects.worktree': '工作树',
     'projects.thisMachine': '本机',
@@ -5505,17 +5515,48 @@ function renderProjectView(r, project = null, workspace = null) {
   $('project-meta').innerHTML = pills.join('')
   renderProjectKpis(view, r)
   $('project-ws-title').textContent = t('projects.workspaces')
-  const activeDays = (view.daily || []).filter((day) => day.total > 0).length
-  $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
+  const hourly = r.startDate === r.endDate && Array.isArray(view.hourly) ? view.hourly : null
+  if (hourly) {
+    const activeHours = hourly.filter((total) => Number(total) > 0).length
+    $('project-trend-title').textContent = t(r.range === '1d' ? 'projects.trendToday' : 'projects.trendHourly')
+    $('project-trend-meta').textContent = `${prettyDay(r.startDate)} · ${t(activeHours === 1 ? 'projects.activeHourOne' : 'projects.activeHourMany', { count: activeHours.toLocaleString(getLocale()) })}`
+  } else {
+    const activeDays = (view.daily || []).filter((day) => day.total > 0).length
+    $('project-trend-title').textContent = t('projects.trend')
+    $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
+  }
   $('project-ws-meta').textContent = t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) })
   const modelCount = (view.models || []).filter((model) => model.total > 0).length
   $('project-models-meta').textContent = modelCount ? t('projects.modelCount', { count: modelCount.toLocaleString(getLocale()) }) : ''
-  renderProjectTrend(view.daily)
+  renderProjectTrend(view.daily, hourly)
   renderWorkspaceTable(project.workspaces, state.workspaceId)
   renderProjectModels(view.models)
 }
 
-function renderProjectTrend(daily) {
+function renderProjectHourly(hourly) {
+  const buckets = Array.from({ length: 24 }, (_, hour) => ({ hour, total: Number(hourly[hour]) || 0 }))
+  const peak = buckets.reduce((highest, bucket) => bucket.total > highest.total ? bucket : highest, buckets[0])
+  let latest = buckets[0]
+  for (const bucket of buckets) if (bucket.total > 0) latest = bucket
+  const hourLabel = (hour) => `${String(hour).padStart(2, '0')}:00`
+  const hourRange = (hour) => `${hourLabel(hour)}–${hourLabel(hour + 1)}`
+  const label = (bucket) => `${hourRange(bucket.hour)} · ${t('hero.tokensTitle', { count: bucket.total.toLocaleString(getLocale()) })}`
+  const bars = buckets.map((bucket) => `<i${bucket === latest ? ' class="recent"' : ''} style="--height:${peak.total ? (100 * bucket.total / peak.total).toFixed(1) : 0}%" title="${esc(label(bucket))}"></i>`).join('')
+  return `<div class="session-activity-bars project-activity-bars" aria-hidden="true" style="--bars:${buckets.length}">${bars}</div>
+    <div class="session-activity-row muted" aria-hidden="true"><span>${hourLabel(0)}</span><span>${hourLabel(23)}</span></div>
+    <dl class="session-activity-reading project-activity-reading">
+      <div><dt>${esc(t('session.latestBucket'))}</dt><dd>${esc(compact(latest.total))}</dd></div>
+      <div title="${esc(t('session.peak', { total: compact(peak.total), time: hourRange(peak.hour) }))}"><dt>${esc(t('session.peakBucket'))}</dt><dd>${esc(compact(peak.total))}</dd></div>
+    </dl>`
+}
+
+function renderProjectTrend(daily, hourly = null) {
+  if (Array.isArray(hourly)) {
+    const live = hourly.some((total) => Number(total) > 0)
+    $('project-trend-section').hidden = !live
+    $('project-trend').innerHTML = live ? renderProjectHourly(hourly) : ''
+    return
+  }
   const list = daily || []
   const live = list.some((day) => day.total > 0)
   $('project-trend-section').hidden = !live

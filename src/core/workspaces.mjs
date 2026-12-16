@@ -63,6 +63,9 @@ export function buildWorkspaceReport(records, options = {}) {
     hosts: options.hosts,
   });
   const { table, rows, count, days, startDay, endDay } = selected;
+  // Today (and any custom range covering a single local day) also carries 24 local-hour buckets
+  // for the page's intraday distribution chart.
+  const singleDay = startDay === endDay;
   const { costs } = tableCosts(table, catalog);
   const names = table.names;
   const nameOf = (id) => (id < 0 ? undefined : names[id]);
@@ -198,6 +201,10 @@ export function buildWorkspaceReport(records, options = {}) {
     bucket.sessions.add(`${table.provider[i]}:${table.sessionId[i]}`);
     bucket.turns += 1;
     if (table.ms[i] > bucket.lastAt) bucket.lastAt = table.ms[i];
+    if (singleDay) {
+      const hourly = bucket.hourly ??= new Array(24).fill(0);
+      hourly[new Date(table.ms[i]).getHours()] += total;
+    }
     const dayEntry = getOrSet(bucket.days, day, () => ({ total: 0, costUsd: 0, priced: 0, unpriced: 0 }));
     dayEntry.total += total;
     if (cost === null) dayEntry.unpriced += 1;
@@ -231,6 +238,7 @@ export function buildWorkspaceReport(records, options = {}) {
           ...entryTotals,
           lastAt: Number.isFinite(entry.lastAt) ? new Date(entry.lastAt).toISOString() : null,
           daily: dailyRows(entry),
+          ...(singleDay ? { hourly: hourlyRows(entry) } : {}),
           models: modelRows(entry, entryShare).slice(0, TOP_MODELS),
         };
       })
@@ -249,6 +257,7 @@ export function buildWorkspaceReport(records, options = {}) {
       models: modelRows(bucket, share).slice(0, TOP_MODELS),
       agents: agentRows(bucket, totals),
       daily: dailyRows(bucket),
+      ...(singleDay ? { hourly: hourlyRows(bucket) } : {}),
       workspaces,
       workspaceCount: workspaces.length,
       archivedWorkspaceCount: workspaces.filter((entry) => entry.archived).length,
@@ -279,6 +288,10 @@ export function buildWorkspaceReport(records, options = {}) {
       out.push({ day: dayKey(day), total: entry?.total ?? 0, costUsd: entry && entry.priced > 0 ? entry.costUsd : 0 });
     }
     return out;
+  }
+
+  function hourlyRows(bucket) {
+    return bucket.hourly ? bucket.hourly.slice() : new Array(24).fill(0);
   }
 
   function totalFields(bucket) {

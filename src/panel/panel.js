@@ -1031,17 +1031,48 @@ function renderProjectView(r, project = null, workspace = null) {
   $('project-meta').innerHTML = pills.join('')
   renderProjectKpis(view, r)
   $('project-ws-title').textContent = t('projects.workspaces')
-  const activeDays = (view.daily || []).filter((day) => day.total > 0).length
-  $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
+  const hourly = r.startDate === r.endDate && Array.isArray(view.hourly) ? view.hourly : null
+  if (hourly) {
+    const activeHours = hourly.filter((total) => Number(total) > 0).length
+    $('project-trend-title').textContent = t(r.range === '1d' ? 'projects.trendToday' : 'projects.trendHourly')
+    $('project-trend-meta').textContent = `${prettyDay(r.startDate)} · ${t(activeHours === 1 ? 'projects.activeHourOne' : 'projects.activeHourMany', { count: activeHours.toLocaleString(getLocale()) })}`
+  } else {
+    const activeDays = (view.daily || []).filter((day) => day.total > 0).length
+    $('project-trend-title').textContent = t('projects.trend')
+    $('project-trend-meta').textContent = `${prettyDay(r.startDate)} – ${prettyDay(r.endDate)} · ${t('projects.activeDays', { count: activeDays.toLocaleString(getLocale()) })}`
+  }
   $('project-ws-meta').textContent = t(project.workspaceCount === 1 ? 'projects.workspaceOne' : 'projects.workspaceMany', { count: project.workspaceCount.toLocaleString(getLocale()) })
   const modelCount = (view.models || []).filter((model) => model.total > 0).length
   $('project-models-meta').textContent = modelCount ? t('projects.modelCount', { count: modelCount.toLocaleString(getLocale()) }) : ''
-  renderProjectTrend(view.daily)
+  renderProjectTrend(view.daily, hourly)
   renderWorkspaceTable(project.workspaces, state.workspaceId)
   renderProjectModels(view.models)
 }
 
-function renderProjectTrend(daily) {
+function renderProjectHourly(hourly) {
+  const buckets = Array.from({ length: 24 }, (_, hour) => ({ hour, total: Number(hourly[hour]) || 0 }))
+  const peak = buckets.reduce((highest, bucket) => bucket.total > highest.total ? bucket : highest, buckets[0])
+  let latest = buckets[0]
+  for (const bucket of buckets) if (bucket.total > 0) latest = bucket
+  const hourLabel = (hour) => `${String(hour).padStart(2, '0')}:00`
+  const hourRange = (hour) => `${hourLabel(hour)}–${hourLabel(hour + 1)}`
+  const label = (bucket) => `${hourRange(bucket.hour)} · ${t('hero.tokensTitle', { count: bucket.total.toLocaleString(getLocale()) })}`
+  const bars = buckets.map((bucket) => `<i${bucket === latest ? ' class="recent"' : ''} style="--height:${peak.total ? (100 * bucket.total / peak.total).toFixed(1) : 0}%" title="${esc(label(bucket))}"></i>`).join('')
+  return `<div class="session-activity-bars project-activity-bars" aria-hidden="true" style="--bars:${buckets.length}">${bars}</div>
+    <div class="session-activity-row muted" aria-hidden="true"><span>${hourLabel(0)}</span><span>${hourLabel(23)}</span></div>
+    <dl class="session-activity-reading project-activity-reading">
+      <div><dt>${esc(t('session.latestBucket'))}</dt><dd>${esc(compact(latest.total))}</dd></div>
+      <div title="${esc(t('session.peak', { total: compact(peak.total), time: hourRange(peak.hour) }))}"><dt>${esc(t('session.peakBucket'))}</dt><dd>${esc(compact(peak.total))}</dd></div>
+    </dl>`
+}
+
+function renderProjectTrend(daily, hourly = null) {
+  if (Array.isArray(hourly)) {
+    const live = hourly.some((total) => Number(total) > 0)
+    $('project-trend-section').hidden = !live
+    $('project-trend').innerHTML = live ? renderProjectHourly(hourly) : ''
+    return
+  }
   const list = daily || []
   const live = list.some((day) => day.total > 0)
   $('project-trend-section').hidden = !live
