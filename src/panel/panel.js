@@ -336,6 +336,25 @@ function renderSources(r) {
   $('notice').textContent = notes.join('  ·  ')
 }
 
+function renderRemoteHint(r) {
+  const el = $('remote-hint')
+  if (!el) return
+  const ssh = (r?.sources || []).filter((s) => s.kind === 'ssh')
+  if (!ssh.length) {
+    el.textContent = t('remote.setup')
+    el.hidden = false
+    return
+  }
+  const failed = ssh.filter((s) => s.state === 'error' || s.state === 'warning')
+  if (failed.length) {
+    el.textContent = t('remote.authHint', { hosts: failed.map((s) => s.label || hostLabel(s.id)).join(', ') })
+    el.hidden = false
+    return
+  }
+  el.textContent = ''
+  el.hidden = true
+}
+
 function renderModels(r) {
   const choices = [...new Set([...(r.models || (r.byModel || []).map((m) => m.model)), ...(state.models || [])])].sort()
   const query = state.modelSearch.trim().toLowerCase()
@@ -755,6 +774,7 @@ export function render() {
   renderKpis(r, tot.total)
   for (const id of Object.keys(sections)) renderSection(id)
   renderSources(r)
+  renderRemoteHint(r)
   syncRadioTabs()
   positionMenu()
 }

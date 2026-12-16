@@ -194,7 +194,7 @@ Usage Meter 会读取：
 - **Linux / macOS SSH 主机**：在 **Settings → Plugins → Usage Meter** 的 **SSH hosts** 中显式添加，填写 `~/.ssh/config` 别名或 `user@host`；
 - 在相同位置添加的本地会话记录额外目录。
 
-SSH 扫描是显式开启的：Usage Meter 只会连接 **SSH hosts** 中列出的主机和别名。如果要统计通过 Orca 打开的远程项目，请把对应的 SSH 主机或 `~/.ssh/config` 别名添加到 **SSH hosts**。
+SSH 扫描是显式开启的：Usage Meter 只会连接 **SSH hosts** 中列出的主机和别名。未配置 SSH 主机或无法读取远程主机时，面板会提示前往该设置添加主机并完成授权；仅支持密钥或 ssh-agent 登录。远程用量和会话会显示在全局页与会话页；项目页只跟随 Orca 在本机列出的工作区。
 
 远程会话详情、标题回退以及 OpenCode/Antigravity 数据读取使用主机上的 Python 3 和内置 `sqlite3` 模块；OpenCode 只读取新增或有变化的助手消息，数据库和会话记录都不会通过 SSH 复制。
 

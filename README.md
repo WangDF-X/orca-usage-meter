@@ -194,7 +194,7 @@ Usage Meter reads:
 - **Linux or macOS SSH hosts** that you add explicitly under **Settings → Plugins → Usage Meter** → **SSH hosts**, using a `~/.ssh/config` alias or `user@host`;
 - optional extra folders for local transcripts under the same settings.
 
-SSH scanning is opt-in: Usage Meter only connects to hosts and aliases listed in **SSH hosts**. To include usage from a remote project opened through Orca, add its SSH host or `~/.ssh/config` alias there.
+SSH scanning is opt-in: Usage Meter only connects to hosts and aliases listed in **SSH hosts**. When no SSH host is configured or a remote host cannot be read, the panel reminds you to add or authorize it there; key or ssh-agent login is required. Remote usage and sessions appear in Global and Session; Projects follows the workspaces Orca lists for this machine.
 
 Remote session details, title fallbacks and OpenCode/Antigravity reads use the host’s Python 3 and its built-in `sqlite3` module. OpenCode reads only new or changed assistant messages; databases and transcripts are not copied over SSH.
 

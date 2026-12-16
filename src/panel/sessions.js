@@ -275,6 +275,9 @@ function renderSessionPicker() {
   const msg = searchError ? 'session.error' : searching ? 'session.loading' : !count ? (query ? 'session.noMatches' : 'session.empty') : ''
   $('session-picker-status').hidden = !msg
   $('session-picker-status').textContent = msg ? t(msg) : ''
+  const showRemoteHint = !searching && !query && host === null && !machines.some((machine) => machine.host && machine.host !== 'local')
+  $('session-remote-hint').hidden = !showRemoteHint
+  $('session-remote-hint').textContent = showRemoteHint ? t('remote.setupShort') : ''
   $('session-clear').hidden = !key
   const paging = Boolean(query) && !searching
   $('session-prev').hidden = !(paging && previousOffset !== null)

@@ -309,22 +309,31 @@ test('manifest declares the source settings as multiline strings', () => {
     assert.equal(setting.default, '')
     assert.ok(setting.description.length > 0 && setting.placeholder.length > 0)
   }
-  assert.equal(manifest.contributes.settings[0].title, 'Extra Claude Code folders')
-  assert.equal(manifest.contributes.settings[1].title, 'Extra Codex folders')
-  assert.equal(manifest.contributes.settings[2].title, 'SSH hosts')
+  assert.equal(manifest.contributes.settings[0].title, 'Extra Claude Code folders | 额外 Claude Code 文件夹')
+  assert.equal(manifest.contributes.settings[1].title, 'Extra Codex folders | 额外 Codex 文件夹')
+  assert.equal(manifest.contributes.settings[2].title, 'SSH hosts | SSH 主机')
   assert.match(manifest.contributes.settings[2].description, /Linux or macOS/)
-  assert.equal(manifest.contributes.settings[3].title, 'Turned-off transcript folders')
+  assert.match(manifest.contributes.settings[2].description, /仅支持密钥或 ssh-agent 登录/)
+  assert.equal(manifest.contributes.settings[3].title, 'Turned-off transcript folders | 已停用的记录文件夹')
+  for (const setting of manifest.contributes.settings) {
+    assert.match(setting.title, /[A-Za-z]/, `${setting.key} title keeps English`)
+    assert.match(setting.title, /[一-鿿]/, `${setting.key} title includes Chinese`)
+    assert.match(setting.description, /[A-Za-z]/, `${setting.key} description keeps English`)
+    assert.match(setting.description, /[一-鿿]/, `${setting.key} description includes Chinese`)
+  }
 })
 
 test('manifest declares the Default range setting as a picker of the panel ranges', () => {
   const manifest = JSON.parse(readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
   const setting = manifest.contributes.settings.find((s) => s.key === 'defaultRange')
-  assert.equal(setting.title, 'Default range')
+  assert.equal(setting.title, 'Default range | 默认时间范围')
+  assert.match(setting.description, /面板打开时使用的时间范围/)
   assert.equal(setting.type, 'string')
   assert.equal(setting.default, '7d')
   assert.deepEqual(setting.enum, ['1d', '7d', '30d', '90d', 'all'])
+  assert.deepEqual(setting.enumLabels, ['Today | 今天', '7d | 7天', '30d | 30天', '90d | 90天', 'All | 全部'])
   const html = readFileSync(path.join(root, 'src/panel/panel.html'), 'utf8')
-  for (const [i, range] of setting.enum.entries()) assert.match(html, new RegExp(`data-range="${range}"[^>]*>${setting.enumLabels[i]}<`))
+  for (const range of setting.enum) assert.match(html, new RegExp(`data-range="${range}"`))
 })
 
 test('startWorker registers the usage, session, and price handlers', async () => {

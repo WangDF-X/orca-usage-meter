@@ -1377,6 +1377,8 @@ dialog .icon-btn { margin-left: 0; }
 .session-search { width: 100%; min-width: 0; padding: 9px 12px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--muted) 75%, var(--card)); color: var(--fg); font: inherit; transition: background-color .15s ease; }
 .session-search:focus { background: var(--muted); }
 .session-results { min-height: 0; overflow: auto; display: grid; gap: 4px; }
+.session-remote-hint { margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--s4) 13%, var(--card)); color: var(--muted-fg); font-size: 11.5px; line-height: 1.45; }
+.session-remote-hint[hidden] { display: none; }
 .session-path { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 4px; min-height: 22px; font-size: 12px; color: var(--muted-fg); }
 .session-path:empty { display: none; }
 .session-crumb { display: inline-flex; align-items: center; min-width: 0; padding: 2px 8px; border: 0; border-radius: 999px; background: transparent; color: var(--muted-fg); font: inherit; font-weight: 560; overflow-wrap: anywhere; }
@@ -1581,6 +1583,7 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
     </div>
     <p id="status" class="status" role="status" hidden></p>
     <p id="notice" class="notice" role="status" hidden></p>
+    <p id="remote-hint" class="notice remote-hint" role="status" hidden></p>
     <p id="note" class="notice note" hidden></p>
     <div id="skeleton" class="skeleton" aria-hidden="true">
       <i class="sk-kpis"></i>
@@ -1745,6 +1748,7 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
     <input type="search" id="session-search" class="session-search" maxlength="300" autocomplete="off" autofocus placeholder="Search sessions, projects or machines" data-i18n-placeholder="session.search">
     <nav id="session-path" class="session-path" aria-label="Session location" data-i18n-aria-label="session.pathLabel"></nav>
     <p id="session-picker-status" class="muted" role="status"></p>
+    <p id="session-remote-hint" class="session-remote-hint" role="status" hidden></p>
     <div id="session-results" class="session-results"></div>
     <footer>
       <button type="button" id="session-clear" class="link-btn" data-i18n="session.clear">Clear selection</button>
@@ -1890,6 +1894,9 @@ const MESSAGES = {
     'session.search': 'Search sessions, projects or machines',
     'session.pathLabel': 'Session location',
     'session.machines': 'Machines',
+    'remote.setupShort': 'Remote machines are not listed yet. Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts and authorize with a key or ssh-agent.',
+    'remote.setup': 'Remote usage is off. Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts to include remote sessions and usage. Key or ssh-agent login is required; passwords are not supported.',
+    'remote.authHint': 'Remote data could not be read from {hosts}. Check the SSH key or ssh-agent authorization, then confirm the host in Settings → Plugins → Usage Meter → SSH hosts.',
     'session.noProject': 'No project',
     'session.openNow': 'Open now',
     'session.sessionCountOne': '1 session',
@@ -2337,6 +2344,9 @@ const MESSAGES = {
     'session.search': '搜索会话、项目或机器',
     'session.pathLabel': '会话位置',
     'session.machines': '机器',
+    'remote.setupShort': '还没有列出远程机器。请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加主机，并配置密钥或 ssh-agent 授权。',
+    'remote.setup': '尚未启用远程统计。请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加远程主机，以纳入远程会话和用量。仅支持密钥或 ssh-agent 登录，不支持密码。',
+    'remote.authHint': '无法读取远程主机 {hosts} 的数据。请检查 SSH 密钥或 ssh-agent 授权，并确认主机已列在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中。',
     'session.noProject': '未归属项目',
     'session.openNow': '已打开',
     'session.sessionCountOne': '1 个会话',
@@ -4238,6 +4248,9 @@ function renderSessionPicker() {
   const msg = searchError ? 'session.error' : searching ? 'session.loading' : !count ? (query ? 'session.noMatches' : 'session.empty') : ''
   $('session-picker-status').hidden = !msg
   $('session-picker-status').textContent = msg ? t(msg) : ''
+  const showRemoteHint = !searching && !query && host === null && !machines.some((machine) => machine.host && machine.host !== 'local')
+  $('session-remote-hint').hidden = !showRemoteHint
+  $('session-remote-hint').textContent = showRemoteHint ? t('remote.setupShort') : ''
   $('session-clear').hidden = !key
   const paging = Boolean(query) && !searching
   $('session-prev').hidden = !(paging && previousOffset !== null)
@@ -4820,6 +4833,25 @@ function renderSources(r) {
   $('notice').textContent = notes.join('  ·  ')
 }
 
+function renderRemoteHint(r) {
+  const el = $('remote-hint')
+  if (!el) return
+  const ssh = (r?.sources || []).filter((s) => s.kind === 'ssh')
+  if (!ssh.length) {
+    el.textContent = t('remote.setup')
+    el.hidden = false
+    return
+  }
+  const failed = ssh.filter((s) => s.state === 'error' || s.state === 'warning')
+  if (failed.length) {
+    el.textContent = t('remote.authHint', { hosts: failed.map((s) => s.label || hostLabel(s.id)).join(', ') })
+    el.hidden = false
+    return
+  }
+  el.textContent = ''
+  el.hidden = true
+}
+
 function renderModels(r) {
   const choices = [...new Set([...(r.models || (r.byModel || []).map((m) => m.model)), ...(state.models || [])])].sort()
   const query = state.modelSearch.trim().toLowerCase()
@@ -5239,6 +5271,7 @@ function render() {
   renderKpis(r, tot.total)
   for (const id of Object.keys(sections)) renderSection(id)
   renderSources(r)
+  renderRemoteHint(r)
   syncRadioTabs()
   positionMenu()
 }

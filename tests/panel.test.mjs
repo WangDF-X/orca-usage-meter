@@ -364,6 +364,37 @@ test('a late report waits for visibility and rapid range changes draw only the f
   assert.equal(get('daily').writes, 2)
 })
 
+test('global panel reminds to authorize SSH hosts when remote data is missing', async () => {
+  let mounted = await mountPanel((input) => {
+    const report = sampleReport(input.range, input.includeCache)
+    report.sources = report.sources.filter((source) => source.kind !== 'ssh')
+    return report
+  })
+  assert.equal(mounted.get('remote-hint').hidden, false)
+  assert.match(mounted.get('remote-hint').textContent, /Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts/)
+  assert.match(mounted.get('remote-hint').textContent, /Key or ssh-agent/)
+  mounted = await mountPanel()
+  assert.equal(mounted.get('remote-hint').hidden, false)
+  assert.match(mounted.get('remote-hint').textContent, /Remote data could not be read from devbox/)
+  assert.match(mounted.get('remote-hint').textContent, /Settings → Plugins → Usage Meter → SSH hosts/)
+  mounted = await mountPanel((input) => {
+    const report = sampleReport(input.range, input.includeCache)
+    report.sources[1] = { ...report.sources[1], state: 'ok', message: '' }
+    return report
+  })
+  assert.equal(mounted.get('remote-hint').hidden, true)
+})
+
+test('session picker reminds about SSH host setup when no remote machine is listed', async () => {
+  const local = { host: 'local', sessions: 1, open: 0, projects: 1, latestAt: Date.now() }
+  const { get, settle } = await mountPanel(undefined, undefined, () => ({ machines: [local] }))
+  get('session-choose').listeners.click()
+  await settle()
+  assert.equal(get('session-remote-hint').hidden, false)
+  assert.match(get('session-remote-hint').textContent, /Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts/)
+  assert.match(get('session-remote-hint').textContent, /ssh-agent/)
+})
+
 test('picker drills machine to project to session, searches across all, and safely renders titles', async () => {
   const session = { key: 'session-key', id: 'ses_123', provider: 'opencode', project: 'Console UI', model: 'gpt-5.4', host: 'ssh:devbox', latestAt: Date.now(), title: '<Refactor>', open: true }
   const machine = { host: 'ssh:devbox', sessions: 1, open: 1, projects: 1, latestAt: session.latestAt }
@@ -394,6 +425,7 @@ test('picker drills machine to project to session, searches across all, and safe
   assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', offset: 0 } })
   assert.match(get('session-results').innerHTML, /devbox/)
   assert.match(get('session-results').innerHTML, /1 session[\s\S]*1 project[\s\S]*1 open now/)
+  assert.equal(get('session-remote-hint').hidden, true, 'a listed remote machine needs no setup hint')
   assert.doesNotMatch(get('session-results').innerHTML, /&lt;Refactor&gt;/, 'sessions wait until a project is chosen')
   click('session-results', { sessionDrill: 'machine', sessionHost: 'ssh:devbox' })
   await settle()
