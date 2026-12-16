@@ -25,7 +25,6 @@ import { asTable, distinctNames } from './core/table.mjs';
 import { zstdAvailable } from './node/zstd.mjs';
 import { cacheDir, homeDir, pathFor } from './node/paths.mjs';
 import { createPriceBook } from './node/price-book.mjs';
-import { createRemoteWorkspaceDiscovery } from './node/orca-remote-workspaces.mjs';
 import { createScanner } from './node/scan.mjs';
 import { createSessionDetails } from './node/session-details.mjs';
 import { createSshSource } from './node/ssh-source.mjs';
@@ -58,7 +57,6 @@ export default function activate(orca) {
     sshCacheDir: dir,
     priceDir: dir,
     workspaceFile: join(dir, 'workspaces-v1.json'),
-    discoverRemoteWorkspaces: createRemoteWorkspaceDiscovery(),
   });
 }
 
@@ -95,7 +93,6 @@ export function startWorker(orca, scanner, {
   platform = process.platform,
   sshCacheDir,
   makeSshSource = createSshSource,
-  discoverRemoteWorkspaces = null,
   sshWaitMs = SSH_WAIT_MS,
   statusBar = true,
   // After an agent finishes, wait this long (transcripts are written just after) and rescan.
@@ -500,9 +497,6 @@ export function startWorker(orca, scanner, {
     let rows = [];
     let truncated = false;
     let error = null;
-    const remotePromise = discoverRemoteWorkspaces
-      ? Promise.resolve().then(() => discoverRemoteWorkspaces()).catch(() => [])
-      : Promise.resolve([]);
     try {
       const reply = await withTimeout(orca.host.call('workspace.list'), 2_000, 'workspace.list');
       rows = workspaceRowsOf(reply, platform);
@@ -510,15 +504,13 @@ export function startWorker(orca, scanner, {
     } catch (failure) {
       error = shortMessage(failure);
     }
-    const remoteRows = await remotePromise;
-    rows = mergeWorkspaceRows(rows, remoteRows, platform);
     const saved = await savedWorkspaces();
     if (error) {
       if (workspaceCache) {
         workspaceCache = { ...workspaceCache, at, error };
         return workspaceCache;
       }
-      workspaceCache = { at, rows: mergeWorkspaceRows(saved, remoteRows, platform), truncated: false, error };
+      workspaceCache = { at, rows: saved, truncated: false, error };
       return workspaceCache;
     }
     const current = new Set(rows.map((row) => workspacePathKey(row.path, platform)));
@@ -1026,33 +1018,6 @@ function workspaceRowsOf(reply, platform) {
       instanceId: instanceIdFromId(id),
       remoteId: null,
       identityId: null,
-    });
-  }
-  return [...byPath.values()];
-}
-
-// Adds paired Orca server workspaces to the local workspace.list rows without replacing a local row
-// for the same path. Remote rows carry instanceId so focus events can match them even when their
-// host-qualified workspace id differs from the remote server's own identity key.
-function mergeWorkspaceRows(base, extra, platform) {
-  const byPath = new Map(base.map((row) => [workspacePathKey(row.path, platform), row]));
-  for (const row of Array.isArray(extra) ? extra : []) {
-    if (!row || typeof row.path !== 'string' || !usableWorkspacePath(row.path)) continue;
-    const key = workspacePathKey(row.path, platform);
-    if (byPath.has(key)) continue;
-    byPath.set(key, {
-      id: typeof row.id === 'string' && row.id ? row.id : row.path,
-      instanceId: typeof row.instanceId === 'string' && row.instanceId ? row.instanceId : instanceIdFromId(row.id),
-      remoteId: typeof row.remoteId === 'string' && row.remoteId ? row.remoteId : null,
-      identityId: typeof row.identityId === 'string' && row.identityId ? row.identityId : null,
-      path: row.path,
-      kind: row.kind === 'folder' ? 'folder' : 'worktree',
-      name: typeof row.name === 'string' && row.name.trim() ? row.name : lastPathSegment(row.path),
-      project: typeof row.project === 'string' && row.project.trim() ? row.project : null,
-      projectId: typeof row.projectId === 'string' && row.projectId ? row.projectId : null,
-      branch: typeof row.branch === 'string' && row.branch ? row.branch : null,
-      hostId: typeof row.hostId === 'string' && row.hostId ? row.hostId : null,
-      hostLabel: typeof row.hostLabel === 'string' && row.hostLabel ? row.hostLabel : null,
     });
   }
   return [...byPath.values()];

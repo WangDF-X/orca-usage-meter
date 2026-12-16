@@ -743,12 +743,11 @@ test('a selected remote session reads its context and performance through the SS
   assert.deepEqual(ssh.info.get('H20').detailPaths, ['']);
 });
 
-test('a paired Orca server workspace is included in Projects and focused by its instance id', async () => {
+test('Projects uses Orca workspace.list rows, while explicit SSH hosts still feed Global usage', async () => {
   const remote = '/home/lusong/program/PddAvatar/webavatar';
-  const instanceId = 'ff01ba67-1ede-4412-8863-7521e84f9c0f';
   const mock = mockOrca({
     settings: { sshHosts: 'H20' },
-    focus: { workspaceId: `identity:wt2:runtime:env-h20:${instanceId}`, branch: 'main', displayName: 'main', terminals: [] },
+    focus: { workspaceId: 'w-local', branch: 'main', displayName: 'main', terminals: [] },
     workspaces: () => ({
       workspaces: [{ id: 'w-local', kind: 'worktree', name: 'main', path: '/local/app', branch: 'main', project: 'local', projectId: 'p-local', hostId: 'local' }],
       truncated: false,
@@ -760,33 +759,15 @@ test('a paired Orca server workspace is included in Projects and focused by its 
     now: NOON,
     pollMs: 60_000,
     makeSshSource: ssh.make,
-    discoverRemoteWorkspaces: async () => [{
-      id: `identity:wt2:local:${instanceId}`,
-      instanceId,
-      path: remote,
-      kind: 'worktree',
-      name: 'main',
-      project: 'webavatar',
-      projectId: 'p-remote',
-      branch: 'main',
-      hostId: 'runtime:env-h20',
-    }],
   });
   await worker.ready;
   const projects = await mock.handlers.get('usage.projects')({});
-  assert.equal(projects.focused.path, remote);
-  assert.equal(projects.focused.projectId, 'p-remote');
-  const project = projects.projects.find((entry) => entry.id === 'p-remote');
-  assert.equal(project.name, 'webavatar');
-  assert.equal(project.turns, 1);
-  assert.equal(project.total, 750);
-  mock.posts.length = 0;
-  mock.emit('workspace.changed', {
-    context: { workspaceId: `identity:wt2:runtime:env-h20:${instanceId}`, branch: 'main', displayName: 'main', terminals: [] },
-  });
-  const focusPosts = mock.posts.filter(([name]) => name === 'usage.focus');
-  assert.equal(focusPosts.length, 1);
-  assert.equal(mock.callsTo('workspace.list').length, 1, 'the known remote instance keeps the cached workspace list');
+  assert.equal(projects.focused.path, '/local/app');
+  assert.equal(projects.projects.some((entry) => entry.id === 'p-remote'), false);
+  assert.deepEqual(projects.projects.map((entry) => entry.id), ['p-local']);
+  const report = await mock.handlers.get('usage.report')({});
+  assert.deepEqual(report.hosts, ['local', 'ssh:H20']);
+  assert.equal(report.byHost.find((entry) => entry.host === 'ssh:H20').total, 750);
   await worker.stop();
 });
 
