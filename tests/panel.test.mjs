@@ -474,6 +474,29 @@ test('picker drills machine to project to session, searches across all, and safe
   assert.match(context.lastElementChild.innerHTML, /The available records do not break down this request\.[\s\S]*Usage by turn/)
 })
 
+test('switching to a remote session shows a spinner and host-specific loading hint', async () => {
+  const key = JSON.stringify(['codex', 'ssh:H20', 'ses_remote'])
+  let finish
+  const { get, settle } = await mountPanel(undefined, undefined, ({ selected }) => {
+    if (selected) return new Promise((resolve) => { finish = resolve })
+    return { machines: [] }
+  }, key)
+  await settle()
+  assert.equal(get('session-loading').hidden, false)
+  assert.match(get('session-loading-text').textContent, /Loading session details from H20…/)
+  assert.equal(get('session-status').hidden, true)
+  assert.equal(get('session-title').textContent, 'Selected session')
+  finish({ selected: {
+    key, id: 'ses_remote', provider: 'codex', host: 'ssh:H20', project: 'webavatar', title: 'Remote session',
+    total: 100, input: 60, output: 20, cacheRead: 20, costUsd: null, byModel: [],
+  } })
+  await settle()
+  await settle()
+  assert.equal(get('session-loading').hidden, true)
+  assert.equal(get('session-title').textContent, 'Remote session')
+  assert.equal(get('session-status').hidden, true)
+})
+
 test('custom dates validate before requesting, allow one local day, and presets discard dates', async () => {
   const { calls, get, click, settle } = await mountPanel()
   click('ranges', { range: 'custom' })

@@ -3,7 +3,7 @@ import { getLocale, t } from './i18n.js'
 
 const SESSION_STORAGE_KEY = 'usage-insights.selected-session'
 const sessionPicker = {
-  key: null, summary: null, busy: false, error: false, stale: false, needsRender: false,
+  key: null, summary: null, pending: null, busy: false, error: false, stale: false, needsRender: false,
   host: null, project: null, machines: [], projects: [], choices: [],
   offset: 0, previousOffset: null, nextOffset: null, searching: false, searchError: false, focusFirst: false,
 }
@@ -23,6 +23,16 @@ function sessionHostLabel(host) {
 
 function sessionProjectLabel(project) {
   return project || t('session.noProject')
+}
+
+function sessionKeyHost(key) {
+  if (!key) return null
+  try {
+    const parts = JSON.parse(key)
+    return Array.isArray(parts) && typeof parts[1] === 'string' ? parts[1] : null
+  } catch {
+    return null
+  }
 }
 
 function sessionAge(latestAt) {
@@ -65,13 +75,22 @@ function revealSessionBody({ target }) {
 function renderSessionUsage() {
   sessionPicker.needsRender = $('session-panel').hidden
   if (sessionPicker.needsRender) return
-  const { key, summary, busy, error } = sessionPicker
+  const { key, summary, pending, busy, error } = sessionPicker
+  const loading = Boolean(key && !summary && busy)
+  const pendingHost = pending?.host || sessionKeyHost(key)
   $('session-choose').textContent = t(key ? 'session.change' : 'session.choose')
-  $('session-title').textContent = summary ? sessionName(summary) : t('session.title')
+  $('session-title').textContent = summary ? sessionName(summary) : loading && pending ? sessionName(pending) : t('session.title')
   const context = $('session-context')
   context.hidden = !summary
   context.innerHTML = summary ? sessionContext(summary) : ''
-  $('session-status').hidden = Boolean(summary) && !error
+  $('session-loading').hidden = !loading
+  if (loading) {
+    const remote = Boolean(pendingHost && pendingHost !== 'local')
+    $('session-loading-text').textContent = remote
+      ? t('session.loadingRemote', { host: sessionHostLabel(pendingHost) })
+      : t('session.loading')
+  }
+  $('session-status').hidden = loading || (Boolean(summary) && !error)
   $('session-status').textContent = t(error ? 'session.error' : !key ? 'session.hint' : busy ? 'session.loading' : 'session.unavailable')
   const el = $('session-summary')
   el.hidden = !summary
@@ -337,6 +356,7 @@ async function loadSessions(refresh = false) {
   } finally {
     if (read === sessionRead) {
       sessionPicker.busy = false
+      sessionPicker.pending = null
       updateBusy()
       if (!sessionPicker.stale) renderSessionUsage()
       else if (!$('session-panel').hidden) loadSessions()
@@ -430,7 +450,8 @@ function activateSessionPickerButton(button) {
 function selectSession(key) {
   ++sessionRead
   clearTimeout(sessionSearchTimer)
-  Object.assign(sessionPicker, { key, summary: null, busy: false, error: false, stale: false })
+  const pending = key ? sessionPicker.choices.find((choice) => choice.key === key) ?? null : null
+  Object.assign(sessionPicker, { key, summary: null, pending, busy: false, error: false, stale: false })
   updateBusy()
   try {
     if (key) globalThis.localStorage?.setItem(SESSION_STORAGE_KEY, key)
@@ -450,7 +471,7 @@ function bindSessions() {
   $('session-choose').addEventListener('click', () => {
     search.value = ''
     Object.assign(sessionPicker, {
-      host: null, project: null, machines: [], projects: [], choices: [], searching: false, searchError: false, focusFirst: false,
+      host: null, project: null, machines: [], projects: [], choices: [], pending: null, searching: false, searchError: false, focusFirst: false,
     })
     resetSessionPaging()
     picker.showModal()

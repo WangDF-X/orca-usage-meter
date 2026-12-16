@@ -38,6 +38,10 @@
       <p id="session-context" class="session-context" hidden></p>
     </header>
     <p id="session-status" class="muted" role="status" data-i18n="session.hint">Choose a session to see its cumulative usage.</p>
+    <div id="session-loading" class="session-loading" role="status" aria-live="polite" hidden>
+      <span class="session-loading-spinner" aria-hidden="true"></span>
+      <span id="session-loading-text" class="session-loading-text"></span>
+    </div>
     <div id="session-kpis" class="session-kpis" hidden>
       <div class="usage-hero">
         <div class="banner-wrap" id="session-banner" aria-hidden="true"></div>

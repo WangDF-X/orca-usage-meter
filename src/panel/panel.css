@@ -221,6 +221,11 @@ p { margin: 0; }
 .session-context { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; font-size: 12px; overflow-wrap: anywhere; }
 #session-context { grid-column: 1 / -1; margin-top: 0; }
 .session-context[hidden] { display: none; }
+.session-loading { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--muted) 45%, var(--card)); color: var(--muted-fg); font-size: 12px; }
+.session-loading[hidden] { display: none; }
+.session-loading-spinner { flex: none; width: 18px; height: 18px; border: 2px solid color-mix(in srgb, var(--s1) 22%, transparent); border-top-color: var(--s1); border-radius: 50%; animation: session-loading-spin .8s linear infinite; }
+.session-loading-text { min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+@keyframes session-loading-spin { to { transform: rotate(360deg); } }
 .session-agent { display: inline-flex; align-items: center; padding: 2px 9px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--s1) 14%, transparent); color: var(--s1); font-size: 11px; font-weight: 620; letter-spacing: .01em; }
 .session-kpis { container-type: inline-size; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--muted) 68%, var(--card)); overflow: hidden; }
 .session-kpi-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
