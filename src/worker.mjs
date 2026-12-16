@@ -228,6 +228,17 @@ export function startWorker(orca, scanner, {
     const tablesInSession = new Set(parts.map(({ table }) => table));
     const selectedFiles = summary ? localFiles.filter(({ table }) => tablesInSession.has(table)) : [];
     const files = new Map(selectedFiles.map((file) => [file.table, file]));
+    let remoteDetail = Promise.resolve(null);
+    if (summary && summary.host !== 'local') {
+      const sourceEntry = [...sources.values()].find((entry) => entry.source.id === summary.host);
+      const paths = sourceEntry ? sourceEntry.files.filter(({ table }) => tablesInSession.has(table)).map(({ id }) => id) : [];
+      if (sourceEntry && paths.length && typeof sourceEntry.source.detail === 'function') {
+        remoteDetail = sourceEntry.source.detail({ provider: summary.provider, id: summary.id, paths }).catch((error) => {
+          warnOnce(`Session details from ${summary.host} were not available: ${shortMessage(error)}`);
+          return null;
+        });
+      }
+    }
     const at = now().getTime();
     const reuseTitles = !reload && nativeTitles?.files === localFiles && at - nativeTitles.at < 10_000;
     if (listing && !reuseTitles) {
@@ -242,12 +253,20 @@ export function startWorker(orca, scanner, {
       return new Map([...remote, ...(local ?? [])]);
     });
     const recent = listing ? sessionIndex.recent() : null;
-    const [open, titles, performance, context, byModel] = await Promise.all([
-      annotations, labels,
-      summary && sessionDetails.performance(summary, parts, files),
-      summary && sessionDetails.context(summary, parts, files, catalog),
-      summary && sessionDetails.models(summary, parts, files, catalog),
-    ]);
+    const detailWork = summary
+      ? summary.host === 'local'
+        ? Promise.all([
+          sessionDetails.performance(summary, parts, files),
+          sessionDetails.context(summary, parts, files, catalog),
+          sessionDetails.models(summary, parts, files, catalog),
+        ])
+        : remoteDetail.then((remote) => Promise.all([
+          sessionDetails.performance(summary, parts, files, remote),
+          sessionDetails.context(summary, parts, files, catalog, remote),
+          sessionDetails.models(summary, parts, files, catalog, remote),
+        ]))
+      : Promise.resolve([null, null, null]);
+    const [open, titles, [performance, context, byModel]] = await Promise.all([annotations, labels, detailWork]);
     let picker = {};
     if (listing) {
       if (query !== undefined && query.trim()) {

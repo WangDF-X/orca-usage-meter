@@ -9,6 +9,7 @@ import { createRecordStore } from '../core/record-store.mjs';
 import { sessionKey } from '../core/sessions.mjs';
 import { NameDict } from '../core/table.mjs';
 import { LIST_SCRIPT, createReadParser, parseAntigravityListing, parseListing, parseOpencodeListing, parseTitles, readScript } from './ssh-script.mjs';
+import { detailScript, parseDetailOutput } from './ssh-detail.mjs';
 import { createAntigravitySshParser } from './ssh-antigravity.mjs';
 import { createOpencodeSshParser } from './ssh-opencode.mjs';
 
@@ -70,6 +71,7 @@ export function createSshSource({
   let loaded = false;
   let inFlight = null;
   let last = null; // { at, result }
+  const detailCache = new Map(); // `provider\0sessionId` -> { version, promise }
   let status = { id, kind: 'ssh', label, state: 'loading', files: 0, records: 0, lastScanAt: null, ms: 0 };
   let dirty = false;
   let lastSave = 0;
@@ -206,6 +208,41 @@ export function createSshSource({
     if (titleLines.length) {
       for (const [key, title] of parseTitles(titleLines.join('\n'))) sessionTitles.set(key, title);
     }
+  }
+
+  // Details for one selected session, fetched only when the Session tab needs them. The SSH
+  // request is skipped while the session's scanned file key is unchanged, and concurrent calls
+  // for the same selection share one request.
+  async function detail({ provider, id, paths, refresh = false } = {}) {
+    if (closed) throw new Error('source closed');
+    if (typeof provider !== 'string' || typeof id !== 'string' || !provider || !id) return null;
+    const wanted = new Set(Array.isArray(paths) ? paths.filter((p) => typeof p === 'string' && p) : []);
+    const entries = [];
+    for (const [p, entry] of files) {
+      if (entry.kind !== provider) continue;
+      if (wanted.size ? wanted.has(p) : matchesRemoteSession(entry, provider, id)) {
+        entries.push({ path: p, kind: entry.kind, key: entry.key ?? null });
+      }
+    }
+    const cacheKey = `${provider}\u0000${id}`;
+    if (!entries.length) {
+      detailCache.delete(cacheKey);
+      return null;
+    }
+    const version = JSON.stringify(['ssh-detail-1', provider, id, entries.map((entry) => [entry.path, entry.kind, entry.key])]);
+    const cached = detailCache.get(cacheKey);
+    if (!refresh && cached?.version === version) return cached.promise;
+    const promise = Promise.resolve().then(async () => {
+      const script = detailScript(entries.map((entry) => ({ provider, id, path: entry.path })));
+      const { stdout } = await exec(script, undefined, readIdleTimeoutMs);
+      return parseDetailOutput(provider, stdout, { id, version });
+    }).catch((error) => {
+      if (detailCache.get(cacheKey)?.promise === promise) detailCache.delete(cacheKey);
+      throw error;
+    });
+    detailCache.set(cacheKey, { version, promise });
+    while (detailCache.size > 8) detailCache.delete(detailCache.keys().next().value);
+    return promise;
   }
 
   // Runs one script over ssh. With onChunk, stdout is streamed to it and not kept.
@@ -403,6 +440,7 @@ export function createSshSource({
     kind: 'ssh',
     label,
     scan,
+    detail,
     status: () => status,
     flush,
     // Stops any running ssh, waits for its scan to unwind, then saves once. A closed source never
@@ -417,8 +455,21 @@ export function createSshSource({
       await flush().catch(() => {});
       clearTimeout(saveTimer);
       saveTimer = null;
+      detailCache.clear();
     },
   };
+}
+
+function matchesRemoteSession(entry, provider, id) {
+  const ctx = entry.ctx ?? {};
+  if (provider === 'opencode') return true;
+  if (provider === 'antigravity') return String(ctx.sessionId ?? '').toLowerCase() === id.toLowerCase();
+  if (provider === 'claude') return ctx.sessionId === id;
+  if (provider === 'codex') {
+    const candidate = String(ctx.sessionId ?? '').toLowerCase();
+    return candidate === id.toLowerCase() || candidate.endsWith(`-${id.toLowerCase()}`);
+  }
+  return false;
 }
 
 // Turns ssh failures into one line a person can act on.

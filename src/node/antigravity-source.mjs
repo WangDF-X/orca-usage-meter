@@ -187,35 +187,24 @@ function readConversation(DatabaseSync, path, names, platform, mtime, sessionId)
   }
 }
 
-function* generationMetadata(db) {
-  for (const { idx, data } of db.prepare('SELECT idx, CASE WHEN length(data) <= ? THEN data END AS data FROM gen_metadata ORDER BY idx').iterate(BLOB_LIMIT)) {
-    const generation = fields(data);
-    const model = fields(generation?.get(1));
-    yield { idx, generation, model, usage: fields(model?.get(4)) };
-  }
-}
-
-export function readAntigravityContext(db, { catalog = null } = {}) {
+export function buildAntigravityContext({ generations = [], steps = [], hasStepType = false, hasStatus = false } = {}, { catalog = null } = {}) {
   const timeline = createContextTimeline();
-  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('steps')").all().map(({ name }) => name));
-  const steps = new Map();
+  const stepStarts = new Map();
   const responses = new Map();
   const markers = [];
   // USER_INPUT=14, PLANNER_RESPONSE=15, CHECKPOINT=23 (DONE=3). The step payload is not needed.
-  if (columns.has('step_type')) {
-    const completed = columns.has('status') ? 'OR (step_type = 23 AND status = 3)' : '';
-    for (const { idx, step_type, metadata } of db.prepare(`
-      SELECT idx, step_type, CASE WHEN step_type = 15 AND length(metadata) <= ? THEN metadata END AS metadata
-      FROM steps WHERE step_type IN (14, 15) ${completed} ORDER BY idx
-    `).iterate(BLOB_LIMIT)) {
-      if (step_type !== 15) {
-        markers.push({ idx, compacted: step_type === 23 });
+  if (hasStepType) {
+    for (const { idx, step_type: type, status, metadata } of steps) {
+      const stepType = Number(type);
+      if (stepType !== 14 && stepType !== 15 && !(hasStatus && stepType === 23 && Number(status) === 3)) continue;
+      if (stepType !== 15) {
+        markers.push({ idx, compacted: stepType === 23 });
         continue;
       }
       const step = fields(metadata);
       const response = text(fields(step?.get(9))?.get(11));
       const at = timestamp(step?.get(1));
-      steps.set(idx, { idx, at });
+      stepStarts.set(idx, { idx, at });
       if (response) responses.set(response, { idx, at });
     }
   }
@@ -230,7 +219,11 @@ export function readAntigravityContext(db, { catalog = null } = {}) {
       else timeline.start(marker.idx);
     }
   }
-  for (const { generation, model, usage } of generationMetadata(db)) {
+  for (const { idx, data } of generations) {
+    const generation = fields(data);
+    const model = fields(generation?.get(1));
+    const usage = fields(model?.get(4));
+    if (!generation || !model || !usage) continue;
     const input = count(usage, 2);
     const output = count(usage, 3);
     const tokens = input + count(usage, 4) + count(usage, 5);
@@ -238,7 +231,7 @@ export function readAntigravityContext(db, { catalog = null } = {}) {
     const response = text(usage.get(11));
     if (response && seen.has(response)) continue;
     if (response) seen.add(response);
-    const step = responses.get(response) ?? steps.get(firstStepIndex(generation.get(2)));
+    const step = responses.get(response) ?? stepStarts.get(firstStepIndex(generation.get(2)));
     const grouped = Boolean(step && step.idx >= lastStep);
     if (grouped) {
       advance(step.idx);
@@ -259,6 +252,23 @@ export function readAntigravityContext(db, { catalog = null } = {}) {
   }
   advance(Infinity);
   return timeline.result(composition);
+}
+
+export function readAntigravityContext(db, { catalog = null } = {}) {
+  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('steps')").all().map(({ name }) => name));
+  const generations = db.prepare('SELECT idx, CASE WHEN length(data) <= ? THEN data END AS data FROM gen_metadata ORDER BY idx').all(BLOB_LIMIT);
+  let steps = [];
+  const hasStepType = columns.has('step_type');
+  const hasStatus = columns.has('status');
+  if (hasStepType) {
+    const completed = hasStatus ? 'OR (step_type = 23 AND status = 3)' : '';
+    steps = db.prepare(`
+      SELECT idx, step_type, ${hasStatus ? 'status' : 'NULL AS status'},
+             CASE WHEN step_type = 15 AND length(metadata) <= ? THEN metadata END AS metadata
+      FROM steps WHERE step_type IN (14, 15) ${completed} ORDER BY idx
+    `).all(BLOB_LIMIT);
+  }
+  return buildAntigravityContext({ generations, steps, hasStepType, hasStatus }, { catalog });
 }
 
 // The native categories are only useful when they describe this exact snapshot.

@@ -228,6 +228,28 @@ test('parseTitles prefers the index over threads and keeps the latest index entr
   assert.deepEqual([...parseTitles(lines)], [['codex\x00a', 'new'], ['codex\x00c', 'raw index line'], ['codex\x00b', 'from threads'], ['opencode\x00ses_1', 'First']]);
 });
 
+test('remote session details are fetched on demand and cached until the file key changes', { skip: isWin }, async (t) => {
+  const fx = await fixture(t);
+  const file = path.join(fx.proj, 's1.jsonl');
+  await fsp.writeFile(file, `${claudeLine('m1')}\n`);
+  const { source, calls } = localSource(fx.home);
+  t.after(() => source.close());
+  await source.scan();
+  const before = calls.length;
+  const first = await source.detail({ provider: 'claude', id: 'sess', paths: [file] });
+  assert.equal(first.provider, 'claude');
+  assert.equal(first.files[0].rows.filter((row) => row.type === 'assistant').length, 1);
+  assert.equal(calls.length, before + 1);
+  await source.detail({ provider: 'claude', id: 'sess', paths: [file] });
+  assert.equal(calls.length, before + 1, 'an unchanged session reuses the cached detail reply');
+  await fsp.appendFile(file, `${claudeLine('m2')}\n`);
+  await source.scan({ force: true });
+  const afterScan = calls.length;
+  const changed = await source.detail({ provider: 'claude', id: 'sess', paths: [file] });
+  assert.equal(changed.files[0].rows.filter((row) => row.type === 'assistant').length, 2);
+  assert.equal(calls.length, afterScan + 1);
+});
+
 test('appended lines are read from the stored offset; unchanged files are not read', { skip: isWin }, async (t) => {
   const fx = await fixture(t);
   const file = path.join(fx.proj, 's1.jsonl');

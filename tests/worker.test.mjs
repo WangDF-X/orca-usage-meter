@@ -186,6 +186,7 @@ function fakeSsh({ onClose = () => {} } = {}) {
   const gates = new Map();
   const records = new Map();
   const titles = new Map();
+  const details = new Map();
   const entry = (host) => {
     if (!info.has(host)) info.set(host, { scans: [], closes: 0, state: 'loading', last: null, cacheFile: undefined });
     return info.get(host);
@@ -221,6 +222,12 @@ function fakeSsh({ onClose = () => {} } = {}) {
         };
         return gate ? gate.then(finish) : Promise.resolve(finish());
       },
+      detail({ provider, id, paths } = {}) {
+        rec.details = (rec.details ?? 0) + 1;
+        rec.detailPaths = paths;
+        const value = details.get(`${host}:${provider}:${id}`);
+        return Promise.resolve(typeof value === 'function' ? value({ provider, id, paths }) : value ?? null);
+      },
       status,
       flush: async () => {},
       close: async () => {
@@ -235,6 +242,7 @@ function fakeSsh({ onClose = () => {} } = {}) {
     hold: (host, gate) => gates.set(host, gate),
     setRecords: (host, list) => records.set(host, list),
     setTitles: (host, list) => titles.set(host, list),
+    setDetail: (host, provider, id, value) => details.set(`${host}:${provider}:${id}`, value),
   };
 }
 
@@ -679,6 +687,44 @@ test('remote Codex and OpenCode session titles from the SSH host appear in the p
   assert.equal(opencodeChoices.choices.length, 1);
   assert.equal(opencodeChoices.choices[0].title, '远程 OpenCode 会话');
   assert.equal((await sessions({ selected: sessionKey('opencode', 'ssh:H20', opencodeId) })).selected.title, '远程 OpenCode 会话');
+});
+
+test('a selected remote session reads its context and performance through the SSH detail path', async (t) => {
+  const id = '01a25f96-13a8-7430-a3bf-08e9a3d34fb5';
+  const rawId = `rollout-2026-12-06T15-35-47-${id}`;
+  const started = Date.UTC(2026, 10, 21, 13);
+  const stamp = (ms) => new Date(ms).toISOString();
+  const mock = mockOrca({ settings: { sshHosts: 'H20' } });
+  const ssh = fakeSsh();
+  ssh.setRecords('H20', [usageRecord({
+    provider: 'codex', model: 'gpt-6-sol', host: 'ssh:H20', sessionId: rawId, input: 500, output: 100,
+    key: JSON.stringify(['codex', 't', 't1', 'm', stamp(started), 'total', 'usage']),
+  })]);
+  ssh.setDetail('H20', 'codex', id, {
+    provider: 'codex', id, version: 'v1',
+    files: [{
+      path: '/remote/rollout.jsonl',
+      rows: [
+        { type: 'session_meta', timestamp: stamp(started), payload: { id } },
+        { type: 'turn_context', timestamp: stamp(started), payload: { model: 'gpt-6-sol', turn_id: 't1' } },
+        { type: 'event_msg', timestamp: stamp(started), payload: { type: 'task_started', turn_id: 't1', model_context_window: 400_000 } },
+        { type: 'response_item', timestamp: stamp(started + 100), payload: { type: 'message', role: 'user', contentChars: 10 } },
+        { type: 'event_msg', timestamp: stamp(started + 1_000), payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 500, cached_input_tokens: 0, output_tokens: 100 }, total_token_usage: { input_tokens: 500, output_tokens: 100 } } } },
+        { type: 'event_msg', timestamp: stamp(started + 2_000), payload: { type: 'task_complete', turn_id: 't1', duration_ms: 5_000, time_to_first_token_ms: 800 } },
+      ],
+    }],
+  });
+  const worker = startWorker(mock.orca, fakeScanner(), { now: NOON, pollMs: 60_000, makeSshSource: ssh.make });
+  t.after(() => worker.stop());
+  await worker.ready;
+  const selected = await mock.handlers.get('usage.sessions')({ selected: sessionKey('codex', 'ssh:H20', id) });
+  assert.equal(selected.selected.context.latest.tokens, 500);
+  assert.equal(selected.selected.context.latest.limit, 400_000);
+  assert.equal(selected.selected.performance.sampleCount, 1);
+  assert.equal(selected.selected.performance.duration.value, 5_000);
+  assert.equal(selected.selected.performance.speed.samples, 1);
+  assert.equal(ssh.info.get('H20').details, 1);
+  assert.deepEqual(ssh.info.get('H20').detailPaths, ['']);
 });
 
 test('a paired Orca server workspace is included in Projects and focused by its instance id', async () => {

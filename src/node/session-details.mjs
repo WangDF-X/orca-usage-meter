@@ -3,12 +3,13 @@ import { DEFAULT_CATALOG, estimateCostUsd } from '../core/pricing.mjs';
 import { parseJson } from '../core/records.mjs';
 import { sessionKey } from '../core/sessions.mjs';
 import { summarizePerformance } from '../core/session-performance.mjs';
+import { NameDict } from '../core/table.mjs';
 import { modelKey } from './opencode-db.mjs';
 import { pathFor } from './paths.mjs';
 import { sqliteFileKey } from './sqlite-files.mjs';
 import { readTranscript } from './transcript-files.mjs';
-import { readOpenCodeContext, readTranscriptContext } from './session-context.mjs';
-import { readAntigravityContext } from './antigravity-source.mjs';
+import { buildOpenCodeContext, buildTranscriptContext, readOpenCodeContext, readTranscriptContext } from './session-context.mjs';
+import { buildAntigravityContext, readAntigravityContext, readConversationBlobs } from './antigravity-source.mjs';
 
 const TITLE_LIMIT = 16 << 20;
 const PREVIEW_MAX = 20;
@@ -26,6 +27,8 @@ export function createSessionDetails(platform = process.platform) {
   const timing = new Map();
   const contexts = new Map();
   const modelBreakdowns = new Map();
+  const remoteTiming = new Map();
+  const remoteContexts = new Map();
 
   async function titles(files, folders, { selectedId } = {}) {
     const jobs = new Map();
@@ -135,12 +138,24 @@ export function createSessionDetails(platform = process.platform) {
     });
   }
 
-  async function performance(summary, parts, files) {
+  function addCodexTurnTokens(samples, parts) {
+    const counted = new Set();
+    for (const { table, rows } of parts) for (const i of rows) {
+      const key = table.keys[i];
+      if (!key?.startsWith('["codex","t",') || counted.has(key)) continue;
+      counted.add(key);
+      let turn;
+      try { turn = samples.get(JSON.parse(key)[2]); } catch { continue; }
+      if (turn) turn.tokens = (turn.tokens || 0) + (table.output[i] || 0);
+    }
+  }
+
+  async function performance(summary, parts, files, remote = null) {
     const { provider, host, id } = summary;
+    if (host !== 'local') return remotePerformance(summary, parts, remote);
     const sourceFiles = new Set(parts.map(({ table }) => files.get(table)).filter(Boolean));
     const isTurn = provider === 'codex';
     const samples = new Map();
-    if (host !== 'local') return null;
     if (provider === 'antigravity') {
       for (const file of sourceFiles) mergeSamples(samples, file.performance);
     } else if (provider === 'opencode') {
@@ -153,23 +168,15 @@ export function createSessionDetails(platform = process.platform) {
         if (!paths.isAbsolute(file) || !/\.jsonl(?:\.zst)?$/i.test(file)) continue;
         mergeSamples(samples, await fileMemo(timing, file, () => transcriptKey(file), () => readCodexTimes(file)));
       }
-      const counted = new Set();
-      for (const { table, rows } of parts) for (const i of rows) {
-        const key = table.keys[i];
-        if (!key?.startsWith('["codex","t",') || counted.has(key)) continue;
-        counted.add(key);
-        let turn;
-        try { turn = samples.get(JSON.parse(key)[2]); } catch { continue; }
-        if (turn) turn.tokens = (turn.tokens || 0) + (table.output[i] || 0);
-      }
+      addCodexTurnTokens(samples, parts);
     }
     while (timing.size > 24) timing.delete(timing.keys().next().value);
     return summarizePerformance(samples.values(), isTurn ? 'turn' : 'generation');
   }
 
-  async function context(summary, parts, files, catalog = null) {
+  async function context(summary, parts, files, catalog = null, remote = null) {
     const { provider, host, id } = summary;
-    if (host !== 'local') return null;
+    if (host !== 'local') return remoteContext(summary, remote, catalog);
     const pathsOfSession = new Set(parts.map(({ table }) => files.get(table)?.id).filter((file) => file && paths.isAbsolute(file)));
     const catalogVersion = catalog?.version ?? '';
     const reports = await Promise.all([...pathsOfSession].map((file) => {
@@ -183,7 +190,87 @@ export function createSessionDetails(platform = process.platform) {
     }));
     while (contexts.size > 24) contexts.delete(contexts.keys().next().value);
     // Account copies can carry the same session. Prefer the freshest snapshot and its coherent history.
-    return reports.filter(Boolean).sort((a, b) => b.latest.at - a.latest.at || b.turns.length - a.turns.length)[0] ?? null;
+    return freshestReport(reports);
+  }
+
+  function remoteCacheKey(summary, remote, catalog = null) {
+    return JSON.stringify([summary.host, summary.provider, summary.id, remote.version, catalog?.version ?? '']);
+  }
+
+  function rememberRemote(cache, key, result) {
+    if (!result) return result;
+    cache.set(key, result);
+    while (cache.size > 24) cache.delete(cache.keys().next().value);
+    return result;
+  }
+
+  function remotePerformance(summary, parts, remote) {
+    const { provider } = summary;
+    if (!remote || remote.provider !== provider || provider === 'claude') return null;
+    const key = remoteCacheKey(summary, remote);
+    if (remoteTiming.has(key)) return remoteTiming.get(key);
+    let result = null;
+    if (provider === 'antigravity') {
+      const blobs = antigravityBlobs(remote, summary.id);
+      result = summarizePerformance(blobs.performance.values(), 'generation');
+    } else if (provider === 'opencode') {
+      const samples = new Map();
+      for (const db of remote.dbs ?? []) mergeSamples(samples, openCodeTimesFromRows(db.timing ?? []));
+      result = summarizePerformance(samples.values(), 'generation');
+    } else if (provider === 'codex') {
+      const samples = new Map();
+      for (const file of remote.files ?? []) {
+        for (const row of file.rows ?? []) {
+          const event = row?.payload;
+          if (row?.type !== 'event_msg' || !['task_complete', 'turn_complete'].includes(event?.type) || !event.turn_id || event.error) continue;
+          const durationMs = event.duration_ms;
+          samples.set(event.turn_id, { firstMs: event.time_to_first_token_ms, durationMs, streamMs: durationMs });
+        }
+      }
+      addCodexTurnTokens(samples, parts);
+      result = summarizePerformance(samples.values(), 'turn');
+    }
+    return rememberRemote(remoteTiming, key, result);
+  }
+
+  function remoteContext(summary, remote, catalog) {
+    const { provider, id } = summary;
+    if (!remote || remote.provider !== provider) return null;
+    const key = remoteCacheKey(summary, remote, catalog);
+    if (remoteContexts.has(key)) return remoteContexts.get(key);
+    let result = null;
+    if (provider === 'claude' || provider === 'codex') {
+      const reports = (remote.files ?? []).map((file) => buildTranscriptContext(provider, id, file.rows ?? [], { catalog }));
+      result = freshestReport(reports);
+    } else if (provider === 'opencode') {
+      const reports = (remote.dbs ?? []).map((db) => {
+        const parts = new Map(Object.entries(db.parts ?? {}));
+        return buildOpenCodeContext(id, {
+          v2: Boolean(db.v2),
+          rows: db.rows ?? [],
+          baseline: db.baseline ?? null,
+          getParts: (messageId) => parts.get(messageId) ?? null,
+        }, { catalog });
+      });
+      result = freshestReport(reports);
+    } else if (provider === 'antigravity') {
+      result = buildAntigravityContext({
+        generations: remote.gens ?? [],
+        steps: remote.steps ?? [],
+        hasStepType: Boolean(remote.hasStepType),
+        hasStatus: Boolean(remote.hasStatus),
+      }, { catalog });
+    }
+    return rememberRemote(remoteContexts, key, result);
+  }
+
+  function antigravityBlobs(remote, sessionId) {
+    return readConversationBlobs({
+      metadata: remote.metadata ?? null,
+      gens: remote.gens ?? [],
+      steps: (remote.steps ?? []).filter((step) => step.metadata).map((step) => step.metadata),
+      mtime: remote.time ?? NaN,
+    }, { names: new NameDict(), platform: 'linux', host: remote.host ?? 'ssh', sessionId });
   }
 
   async function models(summary, parts, files, catalog = DEFAULT_CATALOG) {
@@ -294,6 +381,10 @@ function mergeSamples(into, from) {
   for (const [id, row] of from ?? []) if (!into.has(id)) into.set(id, { ...row });
 }
 
+function freshestReport(reports) {
+  return reports.filter(Boolean).sort((a, b) => b.latest.at - a.latest.at || b.turns.length - a.turns.length)[0] ?? null;
+}
+
 function fromDb(cache, key, file, read) {
   return fileMemo(cache, key, () => sqliteFileKey({ fs, path: file }), async () => {
     const { DatabaseSync } = await import('node:sqlite');
@@ -373,28 +464,9 @@ function readOpenCodeModelRows(db, sessionId) {
   return out;
 }
 
-function readOpenCodeTimes(db, sessionId) {
-  const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all().map(({ name }) => name));
-  const source = tables.has('session_message') && tables.has('session_v2')
-    ? `session_message AS m JOIN session_v2 AS s ON s.id = m.session_id
-       WHERE m.type = 'assistant' AND (s.fork_session_id IS NULL OR m.time_created >= s.time_created)`
-    : tables.has('message') && tables.has('session')
-      ? "message AS m WHERE json_extract(m.data, '$.role') = 'assistant'"
-      : null;
+export function openCodeTimesFromRows(rows) {
   const samples = new Map();
-  if (!source) return samples;
-  const sql = `
-    SELECT m.id, m.time_created AS started,
-           json_extract(m.data, '$.time.firstToken') AS first,
-           json_extract(m.data, '$.time.streamed') AS streamed,
-           json_extract(m.data, '$.time.completed') AS completed,
-           json_extract(m.data, '$.tokens.output') AS output,
-           json_extract(m.data, '$.tokens.reasoning') AS reasoning
-    FROM ${source} AND m.session_id = ?
-      AND json_extract(m.data, '$.error') IS NULL
-    ORDER BY m.time_created
-  `;
-  for (const row of db.prepare(sql).iterate(sessionId)) {
+  for (const row of rows ?? []) {
     if (!Number.isFinite(row.started) || !Number.isFinite(row.completed) || row.completed <= row.started || !Number.isFinite(row.output)) continue;
     const measuredFirst = Number.isFinite(row.first) && row.first > row.started && row.first <= row.completed;
     const ended = Number.isFinite(row.streamed) && row.streamed <= row.completed ? row.streamed : null;
@@ -414,6 +486,29 @@ function readOpenCodeTimes(db, sessionId) {
     });
   }
   return samples;
+}
+
+function readOpenCodeTimes(db, sessionId) {
+  const tables = new Set(db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all().map(({ name }) => name));
+  const source = tables.has('session_message') && tables.has('session_v2')
+    ? `session_message AS m JOIN session_v2 AS s ON s.id = m.session_id
+       WHERE m.type = 'assistant' AND (s.fork_session_id IS NULL OR m.time_created >= s.time_created)`
+    : tables.has('message') && tables.has('session')
+      ? "message AS m WHERE json_extract(m.data, '$.role') = 'assistant'"
+      : null;
+  if (!source) return new Map();
+  const sql = `
+    SELECT m.id, m.time_created AS started,
+           json_extract(m.data, '$.time.firstToken') AS first,
+           json_extract(m.data, '$.time.streamed') AS streamed,
+           json_extract(m.data, '$.time.completed') AS completed,
+           json_extract(m.data, '$.tokens.output') AS output,
+           json_extract(m.data, '$.tokens.reasoning') AS reasoning
+    FROM ${source} AND m.session_id = ?
+      AND json_extract(m.data, '$.error') IS NULL
+    ORDER BY m.time_created
+  `;
+  return openCodeTimesFromRows(db.prepare(sql).iterate(sessionId));
 }
 
 async function readCodexTimes(path) {
