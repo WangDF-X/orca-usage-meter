@@ -9,11 +9,12 @@ import { createRecordStore } from '../core/record-store.mjs';
 import { sessionKey } from '../core/sessions.mjs';
 import { NameDict } from '../core/table.mjs';
 import { LIST_SCRIPT, createReadParser, parseAntigravityListing, parseListing, parseOpencodeListing, parseTitles, readScript } from './ssh-script.mjs';
-import { detailScript, parseDetailOutput } from './ssh-detail.mjs';
+import { detailScript, parseDetailOutput, parseTitleOutput, titleScript } from './ssh-detail.mjs';
 import { createAntigravitySshParser } from './ssh-antigravity.mjs';
 import { createOpencodeSshParser } from './ssh-opencode.mjs';
 
 const CACHE_VERSION = 5;
+const TITLE_RETRY_MS = 5 * 60_000;
 // Version 3 held parser states as packed rows; the parsers convert them when restored. Codex entries from
 // versions before 5 are read again: their keys predate turn-based identity.
 const LEGACY_CACHE_VERSIONS = new Set([3, 4]);
@@ -65,6 +66,8 @@ export function createSshSource({
   const hide = (msg) => (label === host ? msg : String(msg).split(host).join(label));
   let files = new Map(); // path -> { key, offset, kind, ctx, state, parser }
   let sessionTitles = new Map(); // `provider\0sessionId` -> title from Codex/OpenCode indexes
+  const fallbackTitles = new Map(); // `provider\0sessionId` -> resolved Codex threads / Claude transcript title
+  const titleMisses = new Map(); // `provider\0sessionId` -> { version, at } for empty fallback lookups
   // This host's tables share a dictionary; `records` is their merge (the worker merges `sources`).
   const names = new NameDict();
   const store = createRecordStore({ names });
@@ -220,7 +223,7 @@ export function createSshSource({
     const entries = [];
     for (const [p, entry] of files) {
       if (entry.kind !== provider) continue;
-      if (wanted.size ? wanted.has(p) : matchesRemoteSession(entry, provider, id)) {
+      if (wanted.size ? wanted.has(p) : entryMatchesSession(entry, provider, id)) {
         entries.push({ path: p, kind: entry.kind, key: entry.key ?? null });
       }
     }
@@ -380,7 +383,107 @@ export function createSshSource({
       const sessionId = key.slice(split + 1);
       out.set(sessionKey(provider, id, sessionId), title);
     }
+    for (const [key, title] of fallbackTitles) {
+      if (sessionTitles.has(key)) continue;
+      const split = key.indexOf('\u0000');
+      if (split <= 0) continue;
+      const provider = key.slice(0, split);
+      const sessionId = key.slice(split + 1);
+      out.set(sessionKey(provider, id, sessionId), title);
+    }
     return out;
+  }
+
+  // Resolves titles the regular scan could not see cheaply: Codex threads in state_*.sqlite
+  // and Claude sessions-index/transcript previews. Only requested missing sessions are sent to
+  // the host, and found titles are cached in the per-host cache file.
+  async function resolveTitles({ sessions = [], refresh = false } = {}) {
+    if (closed) throw new Error('source closed');
+    const requests = [];
+    const seen = new Set();
+    for (const session of Array.isArray(sessions) ? sessions : []) {
+      const provider = session?.provider;
+      const sessionId = session?.id;
+      if ((provider !== 'claude' && provider !== 'codex') || typeof sessionId !== 'string' || !sessionId) continue;
+      const internal = `${provider}\u0000${sessionId}`;
+      if (seen.has(internal)) continue;
+      seen.add(internal);
+      if (fallbackTitles.has(internal)) {
+        requests.push({ provider, id: sessionId, internal });
+        continue;
+      }
+      const primary = sessionTitles.get(internal);
+      if (primary) {
+        requests.push({ provider, id: sessionId, internal, title: primary });
+        continue;
+      }
+      const paths = provider === 'claude' ? sessionEntryPaths('claude', sessionId) : [];
+      const version = provider === 'claude'
+        ? paths.map((p) => `${p}:${files.get(p)?.key ?? ''}`).sort().join('|')
+        : 'codex';
+      const miss = titleMisses.get(internal);
+      if (!refresh && miss && miss.version === version && now() - miss.at < TITLE_RETRY_MS) continue;
+      requests.push({ provider, id: sessionId, internal, path: paths[0] ?? '', paths, version, needsFetch: true });
+    }
+    const pending = requests.filter((request) => request.needsFetch);
+    if (pending.length) {
+      const jobs = [];
+      for (const request of pending) {
+        if (request.provider === 'claude') {
+          if (request.paths.length) for (const path of request.paths) jobs.push({ provider: 'claude', id: request.id, path });
+          else jobs.push({ provider: 'claude', id: request.id, path: '' });
+        } else jobs.push({ provider: 'codex', id: request.id, path: '' });
+      }
+      const { stdout } = await exec(titleScript(jobs), undefined, readIdleTimeoutMs);
+      const found = parseTitleOutput(stdout);
+      let changed = false;
+      for (const request of pending) {
+        const title = found.get(request.internal);
+        if (title) {
+          fallbackTitles.set(request.internal, title);
+          titleMisses.delete(request.internal);
+          changed = true;
+        } else {
+          titleMisses.set(request.internal, { version: request.version, at: now() });
+        }
+      }
+      if (changed) markDirty();
+    }
+    const out = new Map();
+    for (const request of requests) {
+      const title = fallbackTitles.get(request.internal) || sessionTitles.get(request.internal) || request.title;
+      if (title) out.set(sessionKey(request.provider, id, request.id), title);
+    }
+    return out;
+  }
+
+  function sessionEntryPaths(provider, sessionId) {
+    const out = [];
+    for (const [p, entry] of files) {
+      if (entry.kind === provider && entryMatchesSession(entry, provider, sessionId)) out.push(p);
+    }
+    return out;
+  }
+
+  function entryMatchesSession(entry, provider, sessionId) {
+    const ctx = entry.ctx ?? {};
+    if (provider === 'opencode') return true;
+    if (provider === 'antigravity') return String(ctx.sessionId ?? '').toLowerCase() === sessionId.toLowerCase();
+    if (provider === 'claude') {
+      if (ctx.sessionId === sessionId || String(ctx.sessionId ?? '').toLowerCase() === sessionId.toLowerCase()) return true;
+    } else if (provider === 'codex') {
+      const candidate = String(ctx.sessionId ?? '').toLowerCase();
+      if (candidate === sessionId.toLowerCase() || candidate.endsWith(`-${sessionId.toLowerCase()}`)) return true;
+    }
+    try {
+      if (!entry.parser) ensureParser(entry);
+      const table = entry.parser?.table?.();
+      if (!table?.nameAt) return false;
+      for (let i = 0; i < table.length; i++) {
+        if (table.nameAt('provider', i) === provider && table.nameAt('sessionId', i) === sessionId) return true;
+      }
+    } catch {}
+    return false;
   }
 
   async function loadCache() {
@@ -398,6 +501,11 @@ export function createSshSource({
       if (raw.titles && typeof raw.titles === 'object' && !Array.isArray(raw.titles)) {
         for (const [key, title] of Object.entries(raw.titles)) {
           if (typeof key === 'string' && key && typeof title === 'string' && title.trim()) sessionTitles.set(key, title);
+        }
+      }
+      if (raw.fallbackTitles && typeof raw.fallbackTitles === 'object' && !Array.isArray(raw.fallbackTitles)) {
+        for (const [key, title] of Object.entries(raw.fallbackTitles)) {
+          if (typeof key === 'string' && key && typeof title === 'string' && title.trim()) fallbackTitles.set(key, title);
         }
       }
       if (files.size) status = { ...status, records: 0 };
@@ -431,7 +539,13 @@ export function createSshSource({
     }
     await fs.mkdir(path.dirname(cacheFile), { recursive: true });
     const tmp = `${cacheFile}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify({ version: CACHE_VERSION, host, files: out, titles: Object.fromEntries(sessionTitles) }));
+    await fs.writeFile(tmp, JSON.stringify({
+      version: CACHE_VERSION,
+      host,
+      files: out,
+      titles: Object.fromEntries(sessionTitles),
+      fallbackTitles: Object.fromEntries(fallbackTitles),
+    }));
     await fs.rename(tmp, cacheFile);
   }
 
@@ -441,6 +555,7 @@ export function createSshSource({
     label,
     scan,
     detail,
+    resolveTitles,
     status: () => status,
     flush,
     // Stops any running ssh, waits for its scan to unwind, then saves once. A closed source never
@@ -456,20 +571,9 @@ export function createSshSource({
       clearTimeout(saveTimer);
       saveTimer = null;
       detailCache.clear();
+      titleMisses.clear();
     },
   };
-}
-
-function matchesRemoteSession(entry, provider, id) {
-  const ctx = entry.ctx ?? {};
-  if (provider === 'opencode') return true;
-  if (provider === 'antigravity') return String(ctx.sessionId ?? '').toLowerCase() === id.toLowerCase();
-  if (provider === 'claude') return ctx.sessionId === id;
-  if (provider === 'codex') {
-    const candidate = String(ctx.sessionId ?? '').toLowerCase();
-    return candidate === id.toLowerCase() || candidate.endsWith(`-${id.toLowerCase()}`);
-  }
-  return false;
 }
 
 // Turns ssh failures into one line a person can act on.

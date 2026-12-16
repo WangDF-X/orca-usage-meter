@@ -267,6 +267,28 @@ export function startWorker(orca, scanner, {
         ]))
       : Promise.resolve([null, null, null]);
     const [open, titles, [performance, context, byModel]] = await Promise.all([annotations, labels, detailWork]);
+    const missingTitles = new Map();
+    const noteMissingTitle = (meta) => {
+      if (!meta?.key || meta.host === 'local') return;
+      if (titles.get(meta.key) || open.get(meta.key)?.title) return;
+      if (!missingTitles.has(meta.key)) {
+        missingTitles.set(meta.key, { key: meta.key, host: meta.host, provider: meta.provider, id: meta.id });
+      }
+    };
+    if (listing) {
+      // Only search or a project's session list displays titles; machine/project counts do not,
+      // so opening the picker on its first level stays fast and resolves titles lazily.
+      if (query !== undefined && query.trim()) {
+        for (const meta of recent) noteMissingTitle(meta);
+      } else if (host !== undefined && project !== undefined) {
+        const wantedProject = project || '';
+        for (const meta of recent) {
+          if (meta.host === host && (meta.project || '') === wantedProject) noteMissingTitle(meta);
+        }
+      }
+    }
+    if (summary) noteMissingTitle(summary);
+    if (missingTitles.size) await hydrateRemoteTitles([...missingTitles.values()], titles, refresh);
     let picker = {};
     if (listing) {
       if (query !== undefined && query.trim()) {
@@ -357,6 +379,36 @@ export function startWorker(orca, scanner, {
       projectId: null,
       path: null,
     };
+  }
+
+  // Resolves titles missing from the regular SSH scan (Codex state_*.sqlite threads and Claude
+  // transcript previews) for the listed/selected remote sessions only.
+  async function hydrateRemoteTitles(missing, titles, refresh = false) {
+    const sourceByHost = new Map([...sources.values()].map((entry) => [entry.source.id, entry]));
+    const groups = new Map(); // source -> { entry, sessions }
+    for (const meta of missing) {
+      const entry = sourceByHost.get(meta.host);
+      if (!entry || typeof entry.source.resolveTitles !== 'function') continue;
+      let group = groups.get(entry.source);
+      if (!group) {
+        group = { entry, sessions: [] };
+        groups.set(entry.source, group);
+      }
+      group.sessions.push({ key: meta.key, provider: meta.provider, id: meta.id });
+    }
+    await Promise.all([...groups.entries()].map(async ([source, { entry, sessions }]) => {
+      try {
+        const resolved = await source.resolveTitles({ sessions, refresh });
+        if (!(resolved instanceof Map)) return;
+        for (const [key, title] of resolved) {
+          if (!title) continue;
+          if (!titles.get(key)) titles.set(key, title);
+          if (entry.titles instanceof Map && !entry.titles.get(key)) entry.titles.set(key, title);
+        }
+      } catch (error) {
+        warnOnce(`Session titles from ${source.id} were not available: ${shortMessage(error)}`);
+      }
+    }));
   }
 
   // Titles collected by SSH sources (currently Codex's session_index/threads tables). Keys are the

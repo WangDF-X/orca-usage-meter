@@ -187,6 +187,7 @@ function fakeSsh({ onClose = () => {} } = {}) {
   const records = new Map();
   const titles = new Map();
   const details = new Map();
+  const resolvedTitles = new Map();
   const entry = (host) => {
     if (!info.has(host)) info.set(host, { scans: [], closes: 0, state: 'loading', last: null, cacheFile: undefined });
     return info.get(host);
@@ -228,6 +229,15 @@ function fakeSsh({ onClose = () => {} } = {}) {
         const value = details.get(`${host}:${provider}:${id}`);
         return Promise.resolve(typeof value === 'function' ? value({ provider, id, paths }) : value ?? null);
       },
+      resolveTitles({ sessions = [] } = {}) {
+        rec.resolveTitleCalls = (rec.resolveTitleCalls ?? 0) + 1;
+        const out = new Map();
+        for (const session of sessions) {
+          const title = resolvedTitles.get(`${host}:${session.provider}:${session.id}`);
+          if (title) out.set(session.key, title);
+        }
+        return Promise.resolve(out);
+      },
       status,
       flush: async () => {},
       close: async () => {
@@ -243,6 +253,7 @@ function fakeSsh({ onClose = () => {} } = {}) {
     setRecords: (host, list) => records.set(host, list),
     setTitles: (host, list) => titles.set(host, list),
     setDetail: (host, provider, id, value) => details.set(`${host}:${provider}:${id}`, value),
+    setResolvedTitle: (host, provider, id, title) => resolvedTitles.set(`${host}:${provider}:${id}`, title),
   };
 }
 
@@ -687,6 +698,23 @@ test('remote Codex and OpenCode session titles from the SSH host appear in the p
   assert.equal(opencodeChoices.choices.length, 1);
   assert.equal(opencodeChoices.choices[0].title, '远程 OpenCode 会话');
   assert.equal((await sessions({ selected: sessionKey('opencode', 'ssh:H20', opencodeId) })).selected.title, '远程 OpenCode 会话');
+});
+
+test('missing remote titles are resolved once for the picker and selected session', async (t) => {
+  const id = '01a27aa5-1a63-7000-a31f-ced10b714f4b';
+  const mock = mockOrca({ settings: { sshHosts: 'H20' } });
+  const ssh = fakeSsh();
+  ssh.setRecords('H20', [usageRecord({ provider: 'codex', host: 'ssh:H20', sessionId: `rollout-2026-12-16T00-59-30-${id}` })]);
+  ssh.setResolvedTitle('H20', 'codex', id, 'Recovered remote title');
+  const worker = startWorker(mock.orca, fakeScanner(), { now: NOON, pollMs: 60_000, makeSshSource: ssh.make });
+  t.after(() => worker.stop());
+  await worker.ready;
+  const sessions = mock.handlers.get('usage.sessions');
+  const selected = await sessions({ selected: sessionKey('codex', 'ssh:H20', id) });
+  assert.equal(selected.selected.title, 'Recovered remote title');
+  const found = await sessions({ query: 'Recovered', offset: 0 });
+  assert.equal(found.choices[0]?.title, 'Recovered remote title');
+  assert.equal(ssh.info.get('H20').resolveTitleCalls, 1, 'the resolved title is remembered by the worker');
 });
 
 test('a selected remote session reads its context and performance through the SSH detail path', async (t) => {

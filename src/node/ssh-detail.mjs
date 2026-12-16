@@ -395,8 +395,206 @@ for line in sys.stdin.read().split('\n'):
 w((RS + 'E\n').encode())
 `;
 
+const TITLE_PY = String.raw`
+import json, os, re, sqlite3, sys
+from urllib.parse import quote
+RS = '\x1e'
+w = sys.stdout.buffer.write
+
+def emit(provider, session_id, title):
+    w((RS + 'D\t' + json.dumps({'provider': provider, 'id': session_id, 'title': title}, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8', 'surrogatepass'))
+
+def clean(value):
+    if not isinstance(value, str):
+        return ''
+    return ' '.join(value.split()).strip()[:200]
+
+def truncate_preview(value):
+    text = clean(value)
+    if len(text) <= 20:
+        return text
+    return text[:19].rstrip() + '…'
+
+def claude_title(path, session_id):
+    if not path:
+        return ''
+    index = os.path.join(os.path.dirname(path), 'sessions-index.json')
+    try:
+        with open(index, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        entries = data.get('entries') if isinstance(data, dict) else None
+        title = ''
+        for row in entries if isinstance(entries, list) else []:
+            if isinstance(row, dict) and row.get('sessionId') == session_id:
+                found = clean(row.get('customTitle') or row.get('summary') or '')
+                if found:
+                    title = found
+        if title:
+            return title
+    except Exception:
+        pass
+    custom = ''
+    summary = ''
+    first = ''
+    try:
+        with open(path, 'rb') as f:
+            for raw in f:
+                if not any(mark in raw for mark in (b'"custom-title"', b'"summary"', b'"user"')):
+                    continue
+                try:
+                    row = json.loads(raw.decode('utf-8', 'replace'))
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                if row.get('sessionId') and row.get('sessionId') != session_id:
+                    continue
+                kind = row.get('type')
+                if kind == 'custom-title':
+                    found = clean(row.get('customTitle'))
+                    if found:
+                        custom = found
+                elif kind == 'summary':
+                    found = clean(row.get('summary'))
+                    if found:
+                        summary = found
+                elif not first and kind == 'user' and not row.get('isMeta') and not row.get('isCompactSummary') \
+                        and not row.get('isVisibleInTranscriptOnly') and not row.get('isSidechain'):
+                    message = row.get('message') if isinstance(row.get('message'), dict) else {}
+                    content = message.get('content')
+                    prompt = ''
+                    if isinstance(content, str):
+                        prompt = clean(content)
+                    elif isinstance(content, list) and not any(isinstance(block, dict) and block.get('type') == 'tool_result' for block in content):
+                        for block in content:
+                            if isinstance(block, dict) and block.get('type') == 'text':
+                                found = clean(block.get('text'))
+                                if found:
+                                    prompt = found
+                                    break
+                    if prompt:
+                        first = truncate_preview(prompt)
+    except Exception:
+        pass
+    return custom or summary or first or ''
+
+def codex_titles(ids):
+    if not ids:
+        return {}
+    home = os.environ.get('CODEX_HOME') or os.path.join(os.environ.get('HOME') or os.path.expanduser('~'), '.codex')
+    candidates = []
+    try:
+        for name in os.listdir(home):
+            match = re.match(r'^state_(\d+)\.sqlite$', name)
+            if match:
+                candidates.append((int(match.group(1)), os.path.join(home, name)))
+    except OSError:
+        return {}
+    candidates.sort(reverse=True)
+    out = {}
+    for _, path in candidates:
+        try:
+            con = sqlite3.connect('file:' + quote(path) + '?mode=ro', uri=True, timeout=2)
+            try:
+                columns = {row[1] for row in con.execute('PRAGMA table_info(threads)')}
+                if 'id' not in columns:
+                    continue
+                if 'name' in columns and 'title' in columns:
+                    expr = "coalesce(nullif(trim(name), ''), title)"
+                elif 'title' in columns:
+                    expr = 'title'
+                elif 'name' in columns:
+                    expr = "nullif(trim(name), '')"
+                else:
+                    break
+                placeholders = ','.join('?' for _ in ids)
+                for row in con.execute('SELECT id, ' + expr + ' AS title FROM threads WHERE id IN (' + placeholders + ')', tuple(ids)):
+                    found = clean(row[1])
+                    if row[0] in ids and found and row[0] not in out:
+                        out[row[0]] = found
+            finally:
+                con.close()
+            break
+        except Exception:
+            continue
+    return out
+
+claude_jobs = []
+codex_ids = []
+for line in sys.stdin.read().split('\n'):
+    if not line:
+        continue
+    parts = line.split('\t', 2)
+    if len(parts) < 2:
+        continue
+    kind, session_id = parts[0], parts[1]
+    path = parts[2] if len(parts) > 2 else ''
+    if kind == 'claude':
+        claude_jobs.append((session_id, path))
+    elif kind == 'codex':
+        codex_ids.append(session_id)
+
+if codex_ids:
+    unique_ids = list(dict.fromkeys(codex_ids))
+    found = codex_titles(unique_ids)
+    for session_id in unique_ids:
+        title = found.get(session_id)
+        if title:
+            emit('codex', session_id, title)
+
+for session_id, path in claude_jobs:
+    try:
+        title = claude_title(path, session_id)
+        if title:
+            emit('claude', session_id, title)
+    except Exception:
+        pass
+
+w((RS + 'E\n').encode())
+`;
+
 function shq(s) {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+export function titleScript(jobs) {
+  const safe = (Array.isArray(jobs) ? jobs : []).filter((job) =>
+    job && (job.provider === 'claude' || job.provider === 'codex') && typeof job.id === 'string'
+    && !job.id.includes('\n') && !String(job.path ?? '').includes('\n'));
+  const lines = [
+    'LC_ALL=C; export LC_ALL',
+    `PYP=${shq(TITLE_PY)}`,
+    "if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1; then PY=python3",
+    "elif command -v python >/dev/null 2>&1 && python -c 'import sys' >/dev/null 2>&1; then PY=python",
+    'else',
+    "  printf 'remote session titles need python3 on this host\\n' >&2",
+    '  exit 3',
+    'fi',
+    "\"$PY\" -c \"$PYP\" <<'__USAGE_TITLES__'",
+    ...safe.map((job) => `${job.provider}\t${job.id}\t${job.path ?? ''}`),
+    '__USAGE_TITLES__',
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
+export function parseTitleOutput(text) {
+  const titles = new Map();
+  let complete = false;
+  for (const raw of String(text ?? '').split('\n')) {
+    if (!raw.startsWith(RS)) continue;
+    if (raw.startsWith(`${RS}D\t`)) {
+      try {
+        const row = JSON.parse(raw.slice(3));
+        if (row && (row.provider === 'claude' || row.provider === 'codex')
+            && typeof row.id === 'string' && typeof row.title === 'string' && row.title.trim()) {
+          const key = `${row.provider}\u0000${row.id}`;
+          if (!titles.has(key)) titles.set(key, row.title);
+        }
+      } catch {}
+    } else if (raw === `${RS}E`) complete = true;
+  }
+  if (!complete) throw new Error('the SSH host closed before sending session titles');
+  return titles;
 }
 
 export function detailScript(jobs) {

@@ -5,11 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DEFAULT_CATALOG } from '../src/core/pricing.mjs';
+import { sessionKey } from '../src/core/sessions.mjs';
 import { asTable } from '../src/core/table.mjs';
 import { buildTranscriptContext, readTranscriptContext } from '../src/node/session-context.mjs';
 import { readAntigravityContext } from '../src/node/antigravity-source.mjs';
 import { createSessionDetails } from '../src/node/session-details.mjs';
-import { detailScript, parseDetailOutput } from '../src/node/ssh-detail.mjs';
+import { detailScript, parseDetailOutput, parseTitleOutput, titleScript } from '../src/node/ssh-detail.mjs';
 
 const sqlite = await import('node:sqlite').catch(() => null);
 const shell = spawnSync('sh', ['-c', 'command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1'], { encoding: 'utf8' });
@@ -98,6 +99,68 @@ test('compact Codex rows match local context and performance', { skip: !hasShell
   assert.deepEqual(remotePerf, localPerf);
   assert.equal(remotePerf.sampleCount, 2);
   assert.equal(remotePerf.speed.samples, 2);
+});
+
+function runTitleScript(jobs, env = {}) {
+  const result = spawnSync('sh', ['-s'], {
+    input: titleScript(jobs), encoding: 'utf8', maxBuffer: 4 << 20, env: { ...process.env, ...env },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return parseTitleOutput(result.stdout);
+}
+
+test('remote Claude titles prefer sessions-index, then custom-title/summary/first prompt preview', { skip: !hasShell }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-remote-title-claude-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 's1.jsonl');
+  const started = new Date().toISOString();
+  await fs.writeFile(file, [
+    JSON.stringify({ type: 'user', sessionId: 's1', timestamp: started, message: { content: 'This is a long first user prompt that should be shortened' } }),
+    JSON.stringify({ type: 'assistant', sessionId: 's1', timestamp: started, message: { id: 'm1', model: 'claude-sonnet-4-5', usage: { input_tokens: 1, output_tokens: 1 } } }),
+  ].join('\n') + '\n');
+  const table = asTable([{ provider: 'claude', sessionId: 's1' }]);
+  const local = await createSessionDetails().titles([{ id: file, table }], []);
+  const remote = runTitleScript([{ provider: 'claude', id: 's1', path: posixPath(file) }]);
+  assert.equal(remote.get('claude\x00s1'), local.get(sessionKey('claude', 'local', 's1')));
+  assert.equal(remote.get('claude\x00s1'), 'This is a long firs…');
+
+  await fs.writeFile(file, [
+    JSON.stringify({ type: 'user', sessionId: 's1', timestamp: started, message: { content: 'first prompt' } }),
+    JSON.stringify({ type: 'summary', sessionId: 's1', summary: 'Old summary' }),
+    JSON.stringify({ type: 'custom-title', sessionId: 's1', customTitle: 'Renamed title' }),
+  ].join('\n') + '\n');
+  assert.equal(runTitleScript([{ provider: 'claude', id: 's1', path: posixPath(file) }]).get('claude\x00s1'), 'Renamed title');
+
+  await fs.writeFile(path.join(dir, 'sessions-index.json'), JSON.stringify({
+    entries: [{ sessionId: 's1', customTitle: 'Indexed title' }],
+  }));
+  assert.equal(runTitleScript([{ provider: 'claude', id: 's1', path: posixPath(file) }]).get('claude\x00s1'), 'Indexed title');
+});
+
+test('remote Codex title fallback reads the newest state sqlite threads table', { skip: !hasShell || !sqlite }, async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'usage-remote-title-codex-'));
+  const codexDir = path.join(home, '.codex');
+  await fs.mkdir(codexDir, { recursive: true });
+  const db = new sqlite.DatabaseSync(path.join(codexDir, 'state_5.sqlite'));
+  t.after(async () => {
+    db.close();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  db.exec('CREATE TABLE threads (id TEXT, name TEXT, title TEXT)');
+  const insert = db.prepare('INSERT INTO threads VALUES (?, ?, ?)');
+  insert.run('codex-title', null, 'First message title');
+  insert.run('codex-name', 'Manual thread name', 'Ignored title');
+  insert.run('codex-blank-name', '   ', 'Fallback after blank name');
+  const titles = runTitleScript([
+    { provider: 'codex', id: 'codex-title' },
+    { provider: 'codex', id: 'codex-name' },
+    { provider: 'codex', id: 'codex-blank-name' },
+    { provider: 'codex', id: 'codex-missing' },
+  ], { CODEX_HOME: posixPath(codexDir), HOME: posixPath(home) });
+  assert.equal(titles.get('codex\x00codex-title'), 'First message title');
+  assert.equal(titles.get('codex\x00codex-name'), 'Manual thread name');
+  assert.equal(titles.get('codex\x00codex-blank-name'), 'Fallback after blank name');
+  assert.equal(titles.has('codex\x00codex-missing'), false);
 });
 
 test('remote OpenCode detail SQL matches local context and performance', { skip: !hasShell || !sqlite }, async (t) => {

@@ -250,6 +250,58 @@ test('remote session details are fetched on demand and cached until the file key
   assert.equal(calls.length, afterScan + 1);
 });
 
+test('remote title fallbacks resolve missing Codex and Claude titles once and persist them', { skip: isWin }, async (t) => {
+  const fx = await fixture(t);
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  } catch {
+    t.skip('node:sqlite unavailable');
+    return;
+  }
+  const db = new DatabaseSync(path.join(fx.home, '.codex', 'state_5.sqlite'));
+  try {
+    db.exec('CREATE TABLE threads (id TEXT, name TEXT, title TEXT)');
+    db.prepare('INSERT INTO threads VALUES (?, ?, ?)').run('codex-missing', null, 'Recovered codex title');
+  } finally {
+    db.close();
+  }
+  const claudeFile = path.join(fx.proj, 'claude-missing.jsonl');
+  await fsp.writeFile(claudeFile, `${JSON.stringify({
+    type: 'user', sessionId: 'claude-missing', timestamp: TS, message: { content: 'truncate this local prompt please' },
+  })}\n`);
+  const cacheFile = path.join(fx.home, 'cache', 'ssh-box.json');
+  const { source, calls } = localSource(fx.home, { cacheFile });
+  await source.scan();
+  const before = calls.length;
+  const resolved = await source.resolveTitles({
+    sessions: [
+      { provider: 'codex', id: 'codex-missing' },
+      { provider: 'claude', id: 'claude-missing' },
+    ],
+  });
+  assert.equal(resolved.get(sessionKey('codex', 'ssh:box', 'codex-missing')), 'Recovered codex title');
+  assert.equal(resolved.get(sessionKey('claude', 'ssh:box', 'claude-missing')), 'truncate this local…');
+  assert.equal(calls.length, before + 1);
+  const again = await source.resolveTitles({
+    sessions: [
+      { provider: 'codex', id: 'codex-missing' },
+      { provider: 'claude', id: 'claude-missing' },
+    ],
+  });
+  assert.equal(again.get(sessionKey('codex', 'ssh:box', 'codex-missing')), 'Recovered codex title');
+  assert.equal(calls.length, before + 1, 'resolved titles are cached without another SSH request');
+  await source.close();
+  const restored = localSource(fx.home, { cacheFile });
+  try {
+    const result = await restored.source.scan();
+    assert.equal(result.titles.get(sessionKey('codex', 'ssh:box', 'codex-missing')), 'Recovered codex title');
+    assert.equal(result.titles.get(sessionKey('claude', 'ssh:box', 'claude-missing')), 'truncate this local…');
+  } finally {
+    await restored.source.close();
+  }
+});
+
 test('appended lines are read from the stored offset; unchanged files are not read', { skip: isWin }, async (t) => {
   const fx = await fixture(t);
   const file = path.join(fx.proj, 's1.jsonl');
