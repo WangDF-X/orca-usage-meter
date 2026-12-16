@@ -78,7 +78,7 @@ Choose a session to see its lifetime totals: tokens, estimated cost, cache hit r
 - **Performance:** average first-token time, end-to-end time, throughput and turn duration.
 - **Model ranking:** which models that session used and how much each contributed.
 
-Sessions already open in your current workspace appear first, and the panel remembers your last choice.
+The session picker groups sessions by machine, then project, then session, while search still looks across every machine and shows where each result lives. Sessions already open in your current workspace appear first, remote sessions load context and performance on demand with a short loading hint, and the panel remembers your last choice.
 
 ## Projects — follow the project you are working in
 
@@ -91,7 +91,7 @@ The Projects view follows the workspace Orca has focused and shows that project�
 - **Date range:** today, 7, 30 or 90 days, all history, or a custom range.
 - **Workspace filter:** choose one workspace to scope the cards, daily trend and models, or switch back to **All workspaces**.
 - **KPI cards:** tokens, estimated cost, sessions/turns, cache hit rate and last activity.
-- **Daily tokens:** the project’s usage over the selected range, with the number of active days.
+- **Daily tokens:** the project’s usage over the selected range, with the number of active days. With **Today** (or a custom single day) selected, it becomes a 24-hour token distribution with latest and peak hour details.
 - **Workspaces:** compare tokens, cost, sessions and last activity across folders and worktrees.
 - **Models:** see which models drive the project’s usage.
 
@@ -196,7 +196,7 @@ Usage Meter reads:
 
 When you open a remote project through Orca, its SSH host is added to the report automatically, and the Projects view follows that project once it is focused.
 
-Remote OpenCode and Antigravity CLI reads use the host’s Python 3 and its built-in `sqlite3` module. OpenCode reads only new or changed assistant messages; neither database is copied over SSH.
+Remote session details, title fallbacks and OpenCode/Antigravity reads use the host’s Python 3 and its built-in `sqlite3` module. OpenCode reads only new or changed assistant messages; databases and transcripts are not copied over SSH.
 
 Open **Sources** in Global usage to check a source’s status or turn a folder off.
 
@@ -220,7 +220,7 @@ Usage is processed locally. Price requests only download public price lists; no 
 - **Orca:** 1.4.248 or later.
 - **Platforms:** Windows, macOS and Linux.
 - **Agents:** Claude Code, Codex, OpenCode and Antigravity CLI; each is optional.
-- **Remote sources:** SSH hosts must run Linux or macOS; key or ssh-agent login only. Remote OpenCode and Antigravity CLI need Python 3 with `sqlite3` on the host.
+- **Remote sources:** SSH hosts must run Linux or macOS; key or ssh-agent login only. Remote session details, title fallbacks and OpenCode/Antigravity reads need Python 3 with `sqlite3` on the host.
 
 ## Changelog
 

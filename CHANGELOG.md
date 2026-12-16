@@ -1,5 +1,53 @@
 # Changelog / 更新日志
 
+## 1.1.0 — 2026-12-16
+
+### English
+
+#### Remote hosts and Orca integration
+
+- Automatically discover Linux/macOS SSH hosts and SSH-tunneled remote Orca environments from Orca’s saved targets and environments. No manual `sshHosts` list is required; manually added hosts still work and custom SSH ports are supported.
+- Discover paired Orca server projects and workspaces through the Orca CLI, cache them, and merge their worktrees into the projects list.
+- The Projects view now follows local and remote workspace switches, including paired Orca server workspaces. Host-qualified workspace identities keep same-named branches such as `main` from colliding across machines.
+- Project workspace rows display the remote host name (for example `H20`) instead of the runtime environment UUID.
+- Remote scans read Codex, OpenCode and Antigravity summaries over SSH. OpenCode and Antigravity databases are queried on the remote host with Python 3 and its built-in `sqlite3` module; databases are never copied over SSH.
+
+#### Session picker and remote sessions
+
+- Redesigned the session picker as a machine → project → session drill-down, with project/session counts, recent activity, open-session markers, breadcrumb navigation and a per-search context path. Search still spans every machine and shows the host and project for each result.
+- Remote sessions now provide context usage and performance statistics in the Session view. Claude, Codex, OpenCode (v1 and v2 schema) and Antigravity reuse the same context timeline and performance logic as local sessions.
+- Remote details are fetched only for the selected session and return compact counts or aggregates. Results are cached against the remote file state (including SQLite `-wal` state), so revisiting a session does not spawn another SSH detail read. Regular background scans remain lightweight.
+- Improved remote session titles: Codex uses `session_index.jsonl` first and falls back to the `threads` table in the newest remote `state_*.sqlite`; Claude uses `sessions-index.json` first and then transcript `custom-title` / `summary` / first-user-message truncation. Resolved titles are persisted in the SSH cache.
+- Switching sessions now shows a spinner and a short host-specific loading hint (for example “Loading session details from H20…”), and displays the pending session title while details are fetched.
+
+#### Projects and other improvements
+
+- In Projects, choosing Today (or a custom range covering a single day) replaces the daily trend with a 24-hour token distribution chart in the style of Session activity. It includes per-hour tooltips, latest and peak readings, active-hour counts and workspace-filter support.
+- Added regression coverage for Orca remote workspace discovery, automatic SSH target discovery, local/remote detail parity for all supported agents, remote title fallbacks, one-day hourly buckets and the Projects Today chart.
+
+### 简体中文
+
+#### 远程主机与 Orca 集成
+
+- 自动从 Orca 已保存的 SSH 目标和远程环境中识别 Linux/macOS SSH 主机及 SSH 隧道远程 Orca 环境，无需手动维护 `sshHosts` 列表；仍兼容手动添加主机并支持自定义 SSH 端口。
+- 通过 Orca CLI 自动发现 paired Orca server 的项目与工作树配置并缓存，将远程工作区合并到项目列表。
+- 项目页现在会自动跟随本地与远程工作区切换（包括 paired Orca server 工作区）。工作区标识带主机限定，避免不同机器上同名的 `main` 等分支相互冲突。
+- 项目页的来源标签显示远程主机名（例如 `H20`），不再显示 runtime 环境 UUID。
+- SSH 扫描支持读取远程 Codex、OpenCode、Antigravity 用量摘要；OpenCode 与 Antigravity 数据库通过远端 Python 3 和内置 `sqlite3` 模块查询，不会通过 SSH 复制数据库。
+
+#### 会话选择器与远程会话
+
+- 会话选择器重构为“机器 → 项目 → 会话”层级钻取，显示项目/会话数量、最近活跃、已打开标记、面包屑返回；搜索仍然覆盖所有机器，并在结果中显示主机与项目位置。
+- 远程会话现在也能在会话页查看上下文占用和性能数据；Claude、Codex、OpenCode（兼容 v1 和 v2 表结构）以及 Antigravity 复用本地会话的上下文时间线与性能计算逻辑。
+- 远程详情仅在选中会话时按需读取，只回传紧凑的计数和聚合结果；缓存按远端文件状态（包含 SQLite `-wal` 状态）失效，重复查看同一会话不会再次发起 SSH 明细读取，常规后台扫描保持轻量。
+- 完善远程会话标题回退：Codex 优先读取 `session_index.jsonl`，缺失时读取最新远端 `state_*.sqlite` 的 `threads` 表标题；Claude 优先读取 `sessions-index.json`，再回退到会话记录中的 `custom-title`、`summary` 或首条用户消息截断预览。解析结果会持久化到 SSH 缓存。
+- 切换会话时新增旋转加载动画和带主机名的简短提示（例如“正在从 H20 读取会话详情…”），并先显示待打开会话的标题。
+
+#### 项目页与其他改进
+
+- 项目页选择“今天”（或自定义范围覆盖单日）时，每日 Token 趋势图改为 24 小时时段分布柱状图，风格与会话活动一致；支持每小时悬停提示、最近与峰值用量、活跃小时数以及工作区筛选联动。
+- 补充了 Orca 远程工作区发现、SSH 目标自动发现、各 Agent 本地/远程明细一致性、远程标题回退、单日小时分桶和项目页今日图表等回归测试。
+
 ## 1.0.1 — 2026-12-14
 
 ### English
