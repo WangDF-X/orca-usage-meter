@@ -20,6 +20,8 @@ const state = {
   projectsStale: true, projectsAgain: false, projectsRead: 0, reportKey: '', projectsKey: '',
 }
 const NOTE_KEY = 'usage-insights.prices-note.1.2.0'
+const SETTINGS_KEYS = ['extraClaudeFolders', 'extraCodexFolders', 'sshHosts', 'disabledFolders', 'defaultRange']
+const SETTING_DEFAULTS = { extraClaudeFolders: '', extraCodexFolders: '', sshHosts: '', disabledFolders: '', defaultRange: '7d' }
 const RADIO_GROUPS = ['dashboard-mode', 'ranges', 'project-ranges', 'scope', 'providers', 'hosts', 'trend-mode', 'bd-mode']
 const trendVisibility = { tokens: true, cost: true }
 
@@ -884,10 +886,31 @@ function focusedProject(r) {
     || (focus.path && project.workspaces.some((workspace) => workspace.path === focus.path))) ?? null
 }
 
+// A focused remote workspace stays hidden until the person allows SSH access to its host, and an
+// unmatched focused workspace never falls back to an unrelated local project.
+function focusedProjectBlock(r) {
+  const focus = r?.focused
+  if (!focus) return null
+  if (focus.matched === false) return { key: 'projects.focusUnavailable' }
+  if (focus.remote === true && !r.remoteAuthorized) {
+    const name = focus.projectName || focus.displayName || focus.branch || t('projects.remoteWorkspace')
+    return { key: 'projects.remoteAuthRequired', values: { name } }
+  }
+  return null
+}
+
 function renderProjects() {
   const r = state.projects
   if (!r || state.view !== 'projects') return
   $('projects-skeleton').hidden = true
+  const blocked = focusedProjectBlock(r)
+  if (blocked) {
+    $('projects-status').hidden = false
+    $('projects-status').textContent = t(blocked.key, blocked.values)
+    $('projects-status').classList.remove('error')
+    $('projects-body').hidden = true
+    return
+  }
   const noProjects = r.projects.length === 0
   $('projects-status').hidden = !noProjects
   if (noProjects) {
@@ -965,6 +988,7 @@ function renderProjectNotes(r, workspace = null) {
   const notes = []
   if (workspace && workspace.turns === 0) notes.push(t('projects.workspaceNoUsage'))
   else if (!workspace && r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
+  if (r.focused?.remote && r.remoteAuthorized && r.focused.remoteHasUsage === false) notes.push(t('projects.remoteUsageHint'))
   if (r.workspaceError) notes.push(t('projects.stale', { err: r.workspaceError }))
   if (r.workspacesTruncated) notes.push(t('projects.truncated'))
   $('projects-note').hidden = !notes.length
@@ -1203,7 +1227,6 @@ function renderNote() {
 }
 
 async function firstLoad() {
-  host?.settings?.onDidChange?.((change) => { if (change?.key === 'defaultRange') readDefaultRange() })
   readDefaultRange()
   const slow = globalThis.setTimeout?.(() => { if (!state.report && !state.busy) load() }, 1500)
   if (defaultRangeWaiters) await new Promise((resolve) => defaultRangeWaiters.push(resolve))
@@ -1340,6 +1363,85 @@ function bindPricesAndNotes() {
   $('sync-apply').addEventListener('click', applySync)
 }
 
+let settingsSnapshot = null
+let settingsReadId = 0
+
+async function openSettings() {
+  const dlg = $('settings-dlg')
+  const status = $('settings-status')
+  const save = $('settings-save')
+  status.textContent = ''
+  save.disabled = true
+  settingsSnapshot = null
+  if ($('settings-tip')) $('settings-tip').hidden = true
+  if (!dlg.open) dlg.showModal?.()
+  const read = ++settingsReadId
+  try {
+    let all = null
+    try { all = await host?.settings?.get?.() } catch {}
+    const values = {}
+    for (const key of SETTINGS_KEYS) {
+      let value
+      if (all && typeof all === 'object' && key in all) value = all[key]
+      else {
+        try { value = await host?.settings?.get?.(key) } catch { value = undefined }
+      }
+      values[key] = value === undefined || value === null ? SETTING_DEFAULTS[key] : String(value)
+    }
+    if (read !== settingsReadId) return
+    if (!['1d', '7d', '30d', '90d', 'all'].includes(values.defaultRange)) values.defaultRange = SETTING_DEFAULTS.defaultRange
+    settingsSnapshot = values
+    for (const key of SETTINGS_KEYS) {
+      const field = $('setting-' + key)
+      if (field) field.value = values[key]
+    }
+    save.disabled = false
+  } catch {
+    if (read !== settingsReadId) return
+    status.textContent = t('settings.loadFailed')
+  }
+}
+
+async function saveSettings() {
+  if (!settingsSnapshot) return
+  const status = $('settings-status')
+  const save = $('settings-save')
+  const values = {}
+  for (const key of SETTINGS_KEYS) values[key] = $('setting-' + key)?.value ?? SETTING_DEFAULTS[key]
+  if (!host?.settings?.set) {
+    status.textContent = t('settings.saveFailed', { err: 'settings unavailable' })
+    return
+  }
+  save.disabled = true
+  status.textContent = ''
+  try {
+    let changed = false
+    for (const key of SETTINGS_KEYS) {
+      if (values[key] === settingsSnapshot[key]) continue
+      await host.settings.set(key, values[key])
+      changed = true
+    }
+    settingsSnapshot = null
+    $('settings-dlg').close?.()
+    if (changed) refreshAfterSettingChange()
+  } catch (err) {
+    status.textContent = t('settings.saveFailed', { err: err?.message || err })
+    save.disabled = false
+  }
+}
+
+function bindSettings() {
+  const close = () => {
+    $('settings-tip').hidden = true
+    $('settings-dlg').close?.()
+  }
+  $('settings-btn').addEventListener('click', openSettings)
+  $('settings-close').addEventListener('click', close)
+  $('settings-cancel').addEventListener('click', close)
+  $('settings-save').addEventListener('click', saveSettings)
+  $('settings-body').addEventListener('scroll', () => { $('settings-tip').hidden = true })
+}
+
 function onChanged(change) {
   if (change?.pricesChanged) state.pricesStale = true
   if (state.pricesStale && !$('prices-pop').hidden) loadPrices()
@@ -1362,7 +1464,42 @@ function onChanged(change) {
 
 function bindTooltip() {
   const tip = $('tip')
+  const settingsTip = $('settings-tip')
+  const hideAll = () => {
+    tip.hidden = true
+    settingsTip.hidden = true
+  }
+  const place = (el, clientX, clientY) => {
+    const pad = 12
+    const edge = 4
+    const W = document.documentElement.clientWidth || window.innerWidth
+    const H = document.documentElement.clientHeight || window.innerHeight
+    el.style.maxWidth = `${Math.max(0, W - 2 * edge)}px`
+    el.style.left = '0px'
+    el.style.top = '0px'
+    const { width, height } = el.getBoundingClientRect()
+    const left = clientX + pad + width <= W - edge ? clientX + pad : clientX - pad - width
+    const top = clientY + pad + height <= H - edge ? clientY + pad : clientY - pad - height
+    el.style.left = `${Math.max(edge, Math.min(left, W - width - edge))}px`
+    el.style.top = `${Math.max(edge, Math.min(top, H - height - edge))}px`
+  }
+  const showTipKey = (keyEl, clientX, clientY) => {
+    const key = keyEl.getAttribute('data-tip-key')
+    const text = t(key)
+    if (text === key) return false
+    tip.hidden = true
+    settingsTip.textContent = text
+    settingsTip.hidden = false
+    place(settingsTip, clientX, clientY)
+    return true
+  }
   document.addEventListener('pointermove', (e) => {
+    const keyEl = e.target.closest?.('[data-tip-key]')
+    if (keyEl) {
+      if (!showTipKey(keyEl, e.clientX, e.clientY)) settingsTip.hidden = true
+      return
+    }
+    settingsTip.hidden = true
     const el = e.target.closest?.('[data-tip]')
     if (!el) { tip.hidden = true; return }
     let data
@@ -1370,20 +1507,16 @@ function bindTooltip() {
     const fmt = (v) => (typeof v === 'number' ? `${compact(v)}${v >= 1000 ? ` (${v.toLocaleString()})` : ''}` : v)
     tip.innerHTML = `<b>${esc(data.title)}</b>` + data.rows.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${esc(fmt(v))}</span></div>`).join('') + (data.total !== undefined ? `<div class="row"><span>${esc(t('token.total'))}</span><span>${esc(fmt(data.total))}</span></div>` : '')
     tip.hidden = false
-    const pad = 12
-    const edge = 4
-    const W = document.documentElement.clientWidth || window.innerWidth
-    const H = document.documentElement.clientHeight || window.innerHeight
-    tip.style.maxWidth = `${Math.max(0, W - 2 * edge)}px`
-    tip.style.left = '0px'
-    tip.style.top = '0px'
-    const { width, height } = tip.getBoundingClientRect()
-    const left = e.clientX + pad + width <= W - edge ? e.clientX + pad : e.clientX - pad - width
-    const top = e.clientY + pad + height <= H - edge ? e.clientY + pad : e.clientY - pad - height
-    tip.style.left = `${Math.max(edge, Math.min(left, W - width - edge))}px`
-    tip.style.top = `${Math.max(edge, Math.min(top, H - height - edge))}px`
+    place(tip, e.clientX, e.clientY)
   })
-  document.addEventListener('pointerleave', () => { tip.hidden = true })
+  document.addEventListener('focusin', (e) => {
+    const keyEl = e.target.closest?.('[data-tip-key]')
+    if (!keyEl) return
+    const rect = keyEl.getBoundingClientRect?.() || { right: 0, bottom: 0 }
+    if (!showTipKey(keyEl, rect.right, rect.bottom)) settingsTip.hidden = true
+  })
+  document.addEventListener('focusout', (e) => { if (e.target.closest?.('[data-tip-key]')) settingsTip.hidden = true })
+  document.addEventListener('pointerleave', hideAll)
 }
 
 function bindRadioKeys(group) {
@@ -1652,11 +1785,32 @@ function bindControls() {
   })
 }
 
+function refreshAfterSettingChange() {
+  readDefaultRange()
+  state.projectsStale = true
+  state.stale = true
+  sessionPicker.stale = true
+  if (state.view === 'projects') return loadProjects()
+  if (state.view === 'session') {
+    if ($('session-picker').open) loadSessionChoices()
+    return loadSessions(true)
+  }
+  if (state.report) return load()
+}
+
+function onSettingChanged(change) {
+  if (change?.key === 'defaultRange') return readDefaultRange()
+  if (!['extraClaudeFolders', 'extraCodexFolders', 'sshHosts', 'disabledFolders'].includes(change?.key)) return
+  refreshAfterSettingChange()
+}
+
 if (typeof document !== 'undefined' && document.getElementById('app')) {
   applyI18n()
+  host?.settings?.onDidChange?.(onSettingChanged)
   bindControls()
   bindSessions()
   bindPricesAndNotes()
+  bindSettings()
   bindTooltip()
   loadSessions()
   updateBusy()

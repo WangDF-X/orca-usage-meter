@@ -18,6 +18,7 @@
     </div>
     <div class="ctrl-actions">
       <button type="button" class="price-btn" id="prices-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="prices-pop" title="Prices" data-i18n-title="prices.label" aria-label="Prices" data-i18n-aria-label="prices.label"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 13 20a2 2 0 0 1-2.8 0L4 13.8V4h9.8L20 10.2a2 2 0 0 1 0 2.8Z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg><span class="price-btn-text" data-i18n="prices.label">Prices</span></button>
+      <button type="button" class="icon-btn" id="settings-btn" aria-haspopup="dialog" aria-controls="settings-dlg" title="Plugin settings" data-i18n-title="settings.open" aria-label="Plugin settings" data-i18n-aria-label="settings.open"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
       <button type="button" class="lang-btn" id="lang-toggle" title="Switch language to 简体中文" data-i18n="lang.toggle" data-i18n-title="lang.toggleTitle">中文</button>
       <button type="button" class="icon-btn" id="refresh" title="Rescan transcripts" aria-label="Rescan transcripts" data-i18n-title="refresh.title" data-i18n-aria-label="refresh.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
       <div class="popover price-pop" id="prices-pop" role="dialog" aria-labelledby="prices-pop-title" hidden>
@@ -298,6 +299,82 @@
     <p class="muted small" data-i18n="sync.desc">Fetches public price lists from LiteLLM and models.dev. Nothing about your usage is sent. Only the rows you tick are applied, and Undo puts the previous prices back.</p>
     <div id="sync-body" class="dlg-body"></div>
     <footer><button type="button" class="btn" data-close data-i18n="sync.cancel">Cancel</button><button type="button" class="btn primary" id="sync-apply" disabled data-i18n="sync.apply">Apply ticked</button></footer>
+  </dialog>
+
+  <dialog id="settings-dlg" aria-labelledby="settings-title">
+    <header>
+      <h2 id="settings-title" data-i18n="settings.title">Usage Meter settings</h2>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="Close" data-i18n-aria-label="sync.close">✕</button>
+    </header>
+    <div id="settings-body" class="settings-body">
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-extraClaudeFolders">
+            <span class="setting-title"><span class="setting-zh">额外 Claude Code 文件夹</span><span class="setting-en" lang="en">Extra Claude Code folders</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.extraClaudeFolders" aria-label="额外 Claude Code 文件夹" data-i18n-aria-label="settings.tip.extraClaudeFolders">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-extraClaudeFolders-zh">每行一个文件夹，会与 ~/.claude 一起读取。可填写包含 projects 目录的文件夹，或存放 Claude Code .jsonl 会话记录的文件夹。</p>
+        <p class="setting-desc-en" id="setting-extraClaudeFolders-en" lang="en">One folder per line, read along with ~/.claude. Use a folder that holds a projects directory, or a folder of Claude Code .jsonl transcripts.</p>
+        <textarea id="setting-extraClaudeFolders" rows="3" placeholder="~/backup/.claude" aria-describedby="setting-extraClaudeFolders-zh setting-extraClaudeFolders-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-extraCodexFolders">
+            <span class="setting-title"><span class="setting-zh">额外 Codex 文件夹</span><span class="setting-en" lang="en">Extra Codex folders</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.extraCodexFolders" aria-label="额外 Codex 文件夹" data-i18n-aria-label="settings.tip.extraCodexFolders">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-extraCodexFolders-zh">每行一个文件夹，会与 ~/.codex 一起读取。可填写包含 sessions 目录的文件夹，或存放 Codex .jsonl 会话记录的文件夹。</p>
+        <p class="setting-desc-en" id="setting-extraCodexFolders-en" lang="en">One folder per line, read along with ~/.codex. Use a folder that holds a sessions directory, or a folder of Codex .jsonl transcripts.</p>
+        <textarea id="setting-extraCodexFolders" rows="3" placeholder="~/backup/.codex" aria-describedby="setting-extraCodexFolders-zh setting-extraCodexFolders-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-sshHosts">
+            <span class="setting-title"><span class="setting-zh">SSH 主机</span><span class="setting-en" lang="en">SSH hosts</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.sshHosts" aria-label="SSH 主机" data-i18n-aria-label="settings.tip.sshHosts">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-sshHosts-zh">用于扫描远程智能体会话的 SSH 主机。每行一个主机：~/.ssh/config 中的别名，或 user@host。仅支持密钥或 ssh-agent 登录，不支持密码；远程系统需为 Linux 或 macOS。</p>
+        <p class="setting-desc-en" id="setting-sshHosts-en" lang="en">SSH hosts to scan for remote agent sessions. One host per line: a name from ~/.ssh/config, or user@host. Key or ssh-agent login only; passwords are not supported. The remote must be Linux or macOS.</p>
+        <textarea id="setting-sshHosts" rows="3" placeholder="user@example.com" aria-describedby="setting-sshHosts-zh setting-sshHosts-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-disabledFolders">
+            <span class="setting-title"><span class="setting-zh">已停用的记录文件夹</span><span class="setting-en" lang="en">Turned-off transcript folders</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.disabledFolders" aria-label="已停用的记录文件夹" data-i18n-aria-label="settings.tip.disabledFolders">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-disabledFolders-zh">每行一个文件夹。这些文件夹的用量会被排除，直到将其从列表中移除。也可以点击面板数据来源中的文件夹来停用或重新启用。</p>
+        <p class="setting-desc-en" id="setting-disabledFolders-en" lang="en">One folder per line. Usage from these folders is left out until you take them off this list. Click a folder in the panel's source list to turn it off or on.</p>
+        <textarea id="setting-disabledFolders" rows="3" placeholder="~/.codex" aria-describedby="setting-disabledFolders-zh setting-disabledFolders-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-defaultRange">
+            <span class="setting-title"><span class="setting-zh">默认时间范围</span><span class="setting-en" lang="en">Default range</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.defaultRange" aria-label="默认时间范围" data-i18n-aria-label="settings.tip.defaultRange">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-defaultRange-zh">面板打开时使用的时间范围，清除自定义日期范围后也会回到该范围。</p>
+        <p class="setting-desc-en" id="setting-defaultRange-en" lang="en">The range the panel opens on, and goes back to when you clear a custom range.</p>
+        <select id="setting-defaultRange" aria-describedby="setting-defaultRange-zh setting-defaultRange-en">
+          <option value="1d">今天 · Today</option>
+          <option value="7d">7天 · 7d</option>
+          <option value="30d">30天 · 30d</option>
+          <option value="90d">90天 · 90d</option>
+          <option value="all">全部 · All</option>
+        </select>
+      </section>
+    </div>
+    <footer>
+      <span id="settings-status" class="muted small" role="status"></span>
+      <button type="button" class="btn" id="settings-cancel" data-i18n="sync.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="settings-save" data-i18n="settings.save">Save settings</button>
+    </footer>
+    <div id="settings-tip" class="tip settings-tip" role="tooltip" hidden></div>
   </dialog>
 
   <div id="tip" class="tip" role="tooltip" hidden></div>

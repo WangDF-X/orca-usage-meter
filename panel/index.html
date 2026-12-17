@@ -1404,6 +1404,25 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
 .session-location { overflow-wrap: anywhere; }
 #session-picker footer .filter-btn[hidden] { display: none; }
 
+#settings-dlg { width: min(560px, calc(100vw - 24px)); }
+.settings-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 60px; }
+.setting-card { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--muted) 38%, var(--card)); }
+.setting-head { display: flex; align-items: flex-start; gap: 6px; }
+.setting-label { flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.setting-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.setting-zh { font-size: 13px; font-weight: 650; line-height: 1.35; }
+.setting-en { display: inline-block; font-size: 10.5px; font-weight: 560; line-height: 1.35; color: var(--muted-fg); background: color-mix(in srgb, var(--muted) 68%, transparent); padding: 1px 6px; border-radius: 5px; }
+.setting-tip { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; margin-top: 1px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--s1) 16%, transparent); color: var(--s1); font: inherit; font-size: 10px; font-weight: 700; line-height: 1; cursor: help; }
+.setting-tip:hover, .setting-tip:focus-visible { background: color-mix(in srgb, var(--s1) 30%, transparent); outline: none; }
+.setting-desc-zh { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--fg); }
+.setting-desc-en { display: block; margin: 4px 0 0; font-size: 10.5px; line-height: 1.45; color: var(--muted-fg); background: color-mix(in srgb, var(--muted) 68%, transparent); padding: 4px 7px; border-radius: 6px; }
+.setting-card textarea, .setting-card select { box-sizing: border-box; width: 100%; margin-top: 8px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--muted) 76%, var(--card)); color: var(--fg); font: inherit; font-size: 12px; padding: 7px 9px; }
+.setting-card textarea { min-height: 64px; resize: vertical; }
+.setting-card textarea:focus, .setting-card select:focus { background: var(--muted); }
+.setting-card textarea:focus-visible, .setting-card select:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+#settings-dlg .settings-tip { z-index: 20; max-width: min(280px, calc(100vw - 24px)); font-size: 11.5px; line-height: 1.45; }
+#settings-dlg footer .small { margin-right: auto; }
+
 .dlg-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 60px; }
 .impact { font-size: 14px; }
 .src-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
@@ -1482,6 +1501,7 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
     </div>
     <div class="ctrl-actions">
       <button type="button" class="price-btn" id="prices-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="prices-pop" title="Prices" data-i18n-title="prices.label" aria-label="Prices" data-i18n-aria-label="prices.label"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 13 20a2 2 0 0 1-2.8 0L4 13.8V4h9.8L20 10.2a2 2 0 0 1 0 2.8Z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg><span class="price-btn-text" data-i18n="prices.label">Prices</span></button>
+      <button type="button" class="icon-btn" id="settings-btn" aria-haspopup="dialog" aria-controls="settings-dlg" title="Plugin settings" data-i18n-title="settings.open" aria-label="Plugin settings" data-i18n-aria-label="settings.open"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
       <button type="button" class="lang-btn" id="lang-toggle" title="Switch language to 简体中文" data-i18n="lang.toggle" data-i18n-title="lang.toggleTitle">中文</button>
       <button type="button" class="icon-btn" id="refresh" title="Rescan transcripts" aria-label="Rescan transcripts" data-i18n-title="refresh.title" data-i18n-aria-label="refresh.title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
       <div class="popover price-pop" id="prices-pop" role="dialog" aria-labelledby="prices-pop-title" hidden>
@@ -1764,6 +1784,82 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
     <footer><button type="button" class="btn" data-close data-i18n="sync.cancel">Cancel</button><button type="button" class="btn primary" id="sync-apply" disabled data-i18n="sync.apply">Apply ticked</button></footer>
   </dialog>
 
+  <dialog id="settings-dlg" aria-labelledby="settings-title">
+    <header>
+      <h2 id="settings-title" data-i18n="settings.title">Usage Meter settings</h2>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="Close" data-i18n-aria-label="sync.close">✕</button>
+    </header>
+    <div id="settings-body" class="settings-body">
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-extraClaudeFolders">
+            <span class="setting-title"><span class="setting-zh">额外 Claude Code 文件夹</span><span class="setting-en" lang="en">Extra Claude Code folders</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.extraClaudeFolders" aria-label="额外 Claude Code 文件夹" data-i18n-aria-label="settings.tip.extraClaudeFolders">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-extraClaudeFolders-zh">每行一个文件夹，会与 ~/.claude 一起读取。可填写包含 projects 目录的文件夹，或存放 Claude Code .jsonl 会话记录的文件夹。</p>
+        <p class="setting-desc-en" id="setting-extraClaudeFolders-en" lang="en">One folder per line, read along with ~/.claude. Use a folder that holds a projects directory, or a folder of Claude Code .jsonl transcripts.</p>
+        <textarea id="setting-extraClaudeFolders" rows="3" placeholder="~/backup/.claude" aria-describedby="setting-extraClaudeFolders-zh setting-extraClaudeFolders-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-extraCodexFolders">
+            <span class="setting-title"><span class="setting-zh">额外 Codex 文件夹</span><span class="setting-en" lang="en">Extra Codex folders</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.extraCodexFolders" aria-label="额外 Codex 文件夹" data-i18n-aria-label="settings.tip.extraCodexFolders">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-extraCodexFolders-zh">每行一个文件夹，会与 ~/.codex 一起读取。可填写包含 sessions 目录的文件夹，或存放 Codex .jsonl 会话记录的文件夹。</p>
+        <p class="setting-desc-en" id="setting-extraCodexFolders-en" lang="en">One folder per line, read along with ~/.codex. Use a folder that holds a sessions directory, or a folder of Codex .jsonl transcripts.</p>
+        <textarea id="setting-extraCodexFolders" rows="3" placeholder="~/backup/.codex" aria-describedby="setting-extraCodexFolders-zh setting-extraCodexFolders-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-sshHosts">
+            <span class="setting-title"><span class="setting-zh">SSH 主机</span><span class="setting-en" lang="en">SSH hosts</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.sshHosts" aria-label="SSH 主机" data-i18n-aria-label="settings.tip.sshHosts">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-sshHosts-zh">用于扫描远程智能体会话的 SSH 主机。每行一个主机：~/.ssh/config 中的别名，或 user@host。仅支持密钥或 ssh-agent 登录，不支持密码；远程系统需为 Linux 或 macOS。</p>
+        <p class="setting-desc-en" id="setting-sshHosts-en" lang="en">SSH hosts to scan for remote agent sessions. One host per line: a name from ~/.ssh/config, or user@host. Key or ssh-agent login only; passwords are not supported. The remote must be Linux or macOS.</p>
+        <textarea id="setting-sshHosts" rows="3" placeholder="user@example.com" aria-describedby="setting-sshHosts-zh setting-sshHosts-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-disabledFolders">
+            <span class="setting-title"><span class="setting-zh">已停用的记录文件夹</span><span class="setting-en" lang="en">Turned-off transcript folders</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.disabledFolders" aria-label="已停用的记录文件夹" data-i18n-aria-label="settings.tip.disabledFolders">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-disabledFolders-zh">每行一个文件夹。这些文件夹的用量会被排除，直到将其从列表中移除。也可以点击面板数据来源中的文件夹来停用或重新启用。</p>
+        <p class="setting-desc-en" id="setting-disabledFolders-en" lang="en">One folder per line. Usage from these folders is left out until you take them off this list. Click a folder in the panel's source list to turn it off or on.</p>
+        <textarea id="setting-disabledFolders" rows="3" placeholder="~/.codex" aria-describedby="setting-disabledFolders-zh setting-disabledFolders-en"></textarea>
+      </section>
+      <section class="setting-card">
+        <div class="setting-head">
+          <label class="setting-label" for="setting-defaultRange">
+            <span class="setting-title"><span class="setting-zh">默认时间范围</span><span class="setting-en" lang="en">Default range</span></span>
+          </label>
+          <button type="button" class="setting-tip" data-tip-key="settings.tip.defaultRange" aria-label="默认时间范围" data-i18n-aria-label="settings.tip.defaultRange">?</button>
+        </div>
+        <p class="setting-desc-zh" id="setting-defaultRange-zh">面板打开时使用的时间范围，清除自定义日期范围后也会回到该范围。</p>
+        <p class="setting-desc-en" id="setting-defaultRange-en" lang="en">The range the panel opens on, and goes back to when you clear a custom range.</p>
+        <select id="setting-defaultRange" aria-describedby="setting-defaultRange-zh setting-defaultRange-en">
+          <option value="1d">今天 · Today</option>
+          <option value="7d">7天 · 7d</option>
+          <option value="30d">30天 · 30d</option>
+          <option value="90d">90天 · 90d</option>
+          <option value="all">全部 · All</option>
+        </select>
+      </section>
+    </div>
+    <footer>
+      <span id="settings-status" class="muted small" role="status"></span>
+      <button type="button" class="btn" id="settings-cancel" data-i18n="sync.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="settings-save" data-i18n="settings.save">Save settings</button>
+    </footer>
+    <div id="settings-tip" class="tip settings-tip" role="tooltip" hidden></div>
+  </dialog>
+
   <div id="tip" class="tip" role="tooltip" hidden></div>
 </main>
 <script>;(() => {
@@ -2008,6 +2104,17 @@ const MESSAGES = {
     'filters.allMachines': 'All machines',
     'filters.allProviders': 'All agents',
 
+    'settings.open': 'Plugin settings',
+    'settings.title': 'Usage Meter settings',
+    'settings.save': 'Save settings',
+    'settings.loadFailed': 'Could not read plugin settings.',
+    'settings.saveFailed': 'Could not save settings: {err}',
+    'settings.tip.extraClaudeFolders': 'Read extra Claude Code transcript folders besides ~/.claude.',
+    'settings.tip.extraCodexFolders': 'Read extra Codex transcript folders besides ~/.codex.',
+    'settings.tip.sshHosts': 'Authorize remote SSH hosts for remote usage and session scanning.',
+    'settings.tip.disabledFolders': 'Exclude these folders from usage totals without deleting their files.',
+    'settings.tip.defaultRange': 'Choose the time range shown when the panel opens.',
+
     'lang.toggle': '中文',
     'lang.toggleTitle': 'Switch language to 简体中文',
     'refresh.title': 'Rescan transcripts',
@@ -2086,6 +2193,10 @@ const MESSAGES = {
     'projects.thisMachine': 'This machine',
     'projects.lastActive': 'Last active',
     'projects.none': 'No Orca projects yet.',
+    'projects.remoteWorkspace': 'remote workspace',
+    'projects.remoteUsageHint': 'No SSH usage found for this remote project. If its host is not in Settings → Plugins → Usage Meter → SSH hosts, add or authorize it to include remote usage.',
+    'projects.remoteAuthRequired': 'The focused workspace “{name}” is on a remote host. Add or authorize the host under Settings → Plugins → Usage Meter → SSH hosts to show this project.',
+    'projects.focusUnavailable': 'The focused Orca workspace is not available in the workspace list. If it is on a remote host, add or authorize the host under Settings → Plugins → Usage Meter → SSH hosts, then switch back.',
     'projects.noUsageRange': 'No usage in this range.',
     'projects.noMatch': 'No project matches that search.',
     'projects.select': 'Select a project to see its workspaces.',
@@ -2458,6 +2569,17 @@ const MESSAGES = {
     'filters.allMachines': '全部设备',
     'filters.allProviders': '全部智能体',
 
+    'settings.open': '插件设置',
+    'settings.title': 'Usage Meter 设置',
+    'settings.save': '保存设置',
+    'settings.loadFailed': '无法读取插件设置。',
+    'settings.saveFailed': '保存设置失败：{err}',
+    'settings.tip.extraClaudeFolders': '除 ~/.claude 外，额外读取这些位置的 Claude Code 会话记录。',
+    'settings.tip.extraCodexFolders': '除 ~/.codex 外，额外读取这些位置的 Codex 会话记录。',
+    'settings.tip.sshHosts': '授权插件通过 SSH 扫描这些远程主机，以统计远程用量和会话。',
+    'settings.tip.disabledFolders': '临时排除这些文件夹的用量统计，不会删除其中的记录。',
+    'settings.tip.defaultRange': '选择每次打开面板时默认显示的时间范围。',
+
     'lang.toggle': 'EN',
     'lang.toggleTitle': '切换语言为 English',
     'refresh.title': '重新扫描记录',
@@ -2536,6 +2658,10 @@ const MESSAGES = {
     'projects.thisMachine': '本机',
     'projects.lastActive': '最近活跃',
     'projects.none': '还没有 Orca 项目。',
+    'projects.remoteWorkspace': '远程工作区',
+    'projects.remoteUsageHint': '未找到此远程项目的 SSH 用量记录。如果尚未在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加该主机，请添加并授权后再统计远程用量。',
+    'projects.remoteAuthRequired': '当前聚焦的工作区“{name}”位于远程主机。请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加并授权该主机后再显示此项目。',
+    'projects.focusUnavailable': '当前聚焦的 Orca 工作区不在工作区列表中。如果它位于远程主机，请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加并授权该主机，然后切回该工作区。',
     'projects.noUsageRange': '这个时间范围内没有用量。',
     'projects.noMatch': '没有匹配的项目。',
     'projects.select': '选择一个项目查看其工作区用量。',
@@ -4517,6 +4643,8 @@ const state = {
   projectsStale: true, projectsAgain: false, projectsRead: 0, reportKey: '', projectsKey: '',
 }
 const NOTE_KEY = 'usage-insights.prices-note.1.2.0'
+const SETTINGS_KEYS = ['extraClaudeFolders', 'extraCodexFolders', 'sshHosts', 'disabledFolders', 'defaultRange']
+const SETTING_DEFAULTS = { extraClaudeFolders: '', extraCodexFolders: '', sshHosts: '', disabledFolders: '', defaultRange: '7d' }
 const RADIO_GROUPS = ['dashboard-mode', 'ranges', 'project-ranges', 'scope', 'providers', 'hosts', 'trend-mode', 'bd-mode']
 const trendVisibility = { tokens: true, cost: true }
 
@@ -5381,10 +5509,31 @@ function focusedProject(r) {
     || (focus.path && project.workspaces.some((workspace) => workspace.path === focus.path))) ?? null
 }
 
+// A focused remote workspace stays hidden until the person allows SSH access to its host, and an
+// unmatched focused workspace never falls back to an unrelated local project.
+function focusedProjectBlock(r) {
+  const focus = r?.focused
+  if (!focus) return null
+  if (focus.matched === false) return { key: 'projects.focusUnavailable' }
+  if (focus.remote === true && !r.remoteAuthorized) {
+    const name = focus.projectName || focus.displayName || focus.branch || t('projects.remoteWorkspace')
+    return { key: 'projects.remoteAuthRequired', values: { name } }
+  }
+  return null
+}
+
 function renderProjects() {
   const r = state.projects
   if (!r || state.view !== 'projects') return
   $('projects-skeleton').hidden = true
+  const blocked = focusedProjectBlock(r)
+  if (blocked) {
+    $('projects-status').hidden = false
+    $('projects-status').textContent = t(blocked.key, blocked.values)
+    $('projects-status').classList.remove('error')
+    $('projects-body').hidden = true
+    return
+  }
   const noProjects = r.projects.length === 0
   $('projects-status').hidden = !noProjects
   if (noProjects) {
@@ -5462,6 +5611,7 @@ function renderProjectNotes(r, workspace = null) {
   const notes = []
   if (workspace && workspace.turns === 0) notes.push(t('projects.workspaceNoUsage'))
   else if (!workspace && r.totals.turns === 0) notes.push(t('projects.noUsageRange'))
+  if (r.focused?.remote && r.remoteAuthorized && r.focused.remoteHasUsage === false) notes.push(t('projects.remoteUsageHint'))
   if (r.workspaceError) notes.push(t('projects.stale', { err: r.workspaceError }))
   if (r.workspacesTruncated) notes.push(t('projects.truncated'))
   $('projects-note').hidden = !notes.length
@@ -5700,7 +5850,6 @@ function renderNote() {
 }
 
 async function firstLoad() {
-  host?.settings?.onDidChange?.((change) => { if (change?.key === 'defaultRange') readDefaultRange() })
   readDefaultRange()
   const slow = globalThis.setTimeout?.(() => { if (!state.report && !state.busy) load() }, 1500)
   if (defaultRangeWaiters) await new Promise((resolve) => defaultRangeWaiters.push(resolve))
@@ -5837,6 +5986,85 @@ function bindPricesAndNotes() {
   $('sync-apply').addEventListener('click', applySync)
 }
 
+let settingsSnapshot = null
+let settingsReadId = 0
+
+async function openSettings() {
+  const dlg = $('settings-dlg')
+  const status = $('settings-status')
+  const save = $('settings-save')
+  status.textContent = ''
+  save.disabled = true
+  settingsSnapshot = null
+  if ($('settings-tip')) $('settings-tip').hidden = true
+  if (!dlg.open) dlg.showModal?.()
+  const read = ++settingsReadId
+  try {
+    let all = null
+    try { all = await host?.settings?.get?.() } catch {}
+    const values = {}
+    for (const key of SETTINGS_KEYS) {
+      let value
+      if (all && typeof all === 'object' && key in all) value = all[key]
+      else {
+        try { value = await host?.settings?.get?.(key) } catch { value = undefined }
+      }
+      values[key] = value === undefined || value === null ? SETTING_DEFAULTS[key] : String(value)
+    }
+    if (read !== settingsReadId) return
+    if (!['1d', '7d', '30d', '90d', 'all'].includes(values.defaultRange)) values.defaultRange = SETTING_DEFAULTS.defaultRange
+    settingsSnapshot = values
+    for (const key of SETTINGS_KEYS) {
+      const field = $('setting-' + key)
+      if (field) field.value = values[key]
+    }
+    save.disabled = false
+  } catch {
+    if (read !== settingsReadId) return
+    status.textContent = t('settings.loadFailed')
+  }
+}
+
+async function saveSettings() {
+  if (!settingsSnapshot) return
+  const status = $('settings-status')
+  const save = $('settings-save')
+  const values = {}
+  for (const key of SETTINGS_KEYS) values[key] = $('setting-' + key)?.value ?? SETTING_DEFAULTS[key]
+  if (!host?.settings?.set) {
+    status.textContent = t('settings.saveFailed', { err: 'settings unavailable' })
+    return
+  }
+  save.disabled = true
+  status.textContent = ''
+  try {
+    let changed = false
+    for (const key of SETTINGS_KEYS) {
+      if (values[key] === settingsSnapshot[key]) continue
+      await host.settings.set(key, values[key])
+      changed = true
+    }
+    settingsSnapshot = null
+    $('settings-dlg').close?.()
+    if (changed) refreshAfterSettingChange()
+  } catch (err) {
+    status.textContent = t('settings.saveFailed', { err: err?.message || err })
+    save.disabled = false
+  }
+}
+
+function bindSettings() {
+  const close = () => {
+    $('settings-tip').hidden = true
+    $('settings-dlg').close?.()
+  }
+  $('settings-btn').addEventListener('click', openSettings)
+  $('settings-close').addEventListener('click', close)
+  $('settings-cancel').addEventListener('click', close)
+  $('settings-save').addEventListener('click', saveSettings)
+  $('settings-body').addEventListener('scroll', () => { $('settings-tip').hidden = true })
+}
+
 function onChanged(change) {
   if (change?.pricesChanged) state.pricesStale = true
   if (state.pricesStale && !$('prices-pop').hidden) loadPrices()
@@ -5859,7 +6087,42 @@ function onChanged(change) {
 
 function bindTooltip() {
   const tip = $('tip')
+  const settingsTip = $('settings-tip')
+  const hideAll = () => {
+    tip.hidden = true
+    settingsTip.hidden = true
+  }
+  const place = (el, clientX, clientY) => {
+    const pad = 12
+    const edge = 4
+    const W = document.documentElement.clientWidth || window.innerWidth
+    const H = document.documentElement.clientHeight || window.innerHeight
+    el.style.maxWidth = `${Math.max(0, W - 2 * edge)}px`
+    el.style.left = '0px'
+    el.style.top = '0px'
+    const { width, height } = el.getBoundingClientRect()
+    const left = clientX + pad + width <= W - edge ? clientX + pad : clientX - pad - width
+    const top = clientY + pad + height <= H - edge ? clientY + pad : clientY - pad - height
+    el.style.left = `${Math.max(edge, Math.min(left, W - width - edge))}px`
+    el.style.top = `${Math.max(edge, Math.min(top, H - height - edge))}px`
+  }
+  const showTipKey = (keyEl, clientX, clientY) => {
+    const key = keyEl.getAttribute('data-tip-key')
+    const text = t(key)
+    if (text === key) return false
+    tip.hidden = true
+    settingsTip.textContent = text
+    settingsTip.hidden = false
+    place(settingsTip, clientX, clientY)
+    return true
+  }
   document.addEventListener('pointermove', (e) => {
+    const keyEl = e.target.closest?.('[data-tip-key]')
+    if (keyEl) {
+      if (!showTipKey(keyEl, e.clientX, e.clientY)) settingsTip.hidden = true
+      return
+    }
+    settingsTip.hidden = true
     const el = e.target.closest?.('[data-tip]')
     if (!el) { tip.hidden = true; return }
     let data
@@ -5867,20 +6130,16 @@ function bindTooltip() {
     const fmt = (v) => (typeof v === 'number' ? `${compact(v)}${v >= 1000 ? ` (${v.toLocaleString()})` : ''}` : v)
     tip.innerHTML = `<b>${esc(data.title)}</b>` + data.rows.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${esc(fmt(v))}</span></div>`).join('') + (data.total !== undefined ? `<div class="row"><span>${esc(t('token.total'))}</span><span>${esc(fmt(data.total))}</span></div>` : '')
     tip.hidden = false
-    const pad = 12
-    const edge = 4
-    const W = document.documentElement.clientWidth || window.innerWidth
-    const H = document.documentElement.clientHeight || window.innerHeight
-    tip.style.maxWidth = `${Math.max(0, W - 2 * edge)}px`
-    tip.style.left = '0px'
-    tip.style.top = '0px'
-    const { width, height } = tip.getBoundingClientRect()
-    const left = e.clientX + pad + width <= W - edge ? e.clientX + pad : e.clientX - pad - width
-    const top = e.clientY + pad + height <= H - edge ? e.clientY + pad : e.clientY - pad - height
-    tip.style.left = `${Math.max(edge, Math.min(left, W - width - edge))}px`
-    tip.style.top = `${Math.max(edge, Math.min(top, H - height - edge))}px`
+    place(tip, e.clientX, e.clientY)
   })
-  document.addEventListener('pointerleave', () => { tip.hidden = true })
+  document.addEventListener('focusin', (e) => {
+    const keyEl = e.target.closest?.('[data-tip-key]')
+    if (!keyEl) return
+    const rect = keyEl.getBoundingClientRect?.() || { right: 0, bottom: 0 }
+    if (!showTipKey(keyEl, rect.right, rect.bottom)) settingsTip.hidden = true
+  })
+  document.addEventListener('focusout', (e) => { if (e.target.closest?.('[data-tip-key]')) settingsTip.hidden = true })
+  document.addEventListener('pointerleave', hideAll)
 }
 
 function bindRadioKeys(group) {
@@ -6149,11 +6408,32 @@ function bindControls() {
   })
 }
 
+function refreshAfterSettingChange() {
+  readDefaultRange()
+  state.projectsStale = true
+  state.stale = true
+  sessionPicker.stale = true
+  if (state.view === 'projects') return loadProjects()
+  if (state.view === 'session') {
+    if ($('session-picker').open) loadSessionChoices()
+    return loadSessions(true)
+  }
+  if (state.report) return load()
+}
+
+function onSettingChanged(change) {
+  if (change?.key === 'defaultRange') return readDefaultRange()
+  if (!['extraClaudeFolders', 'extraCodexFolders', 'sshHosts', 'disabledFolders'].includes(change?.key)) return
+  refreshAfterSettingChange()
+}
+
 if (typeof document !== 'undefined' && document.getElementById('app')) {
   applyI18n()
+  host?.settings?.onDidChange?.(onSettingChanged)
   bindControls()
   bindSessions()
   bindPricesAndNotes()
+  bindSettings()
   bindTooltip()
   loadSessions()
   updateBusy()

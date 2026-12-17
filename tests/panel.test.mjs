@@ -1013,6 +1013,100 @@ test('the projects view follows the focused Orca project and shows each workspac
   assert.deepEqual(calls.at(-1), { name: 'usage.projects', input: { range: '7d', includeCache: true, refresh: true } })
 })
 
+test('the projects view hides an unauthorized focused remote project and asks for SSH authorization', async () => {
+  let authorized = false
+  let remoteFocused = true
+  let missingFocus = false
+  let remoteHasUsage = false
+  let listener
+  const makeProjects = () => {
+    const report = sampleProjects()
+    report.remoteAuthorized = authorized
+    if (missingFocus) {
+      report.focused = { workspaceId: 'missing', branch: 'main', displayName: 'main', projectId: null, projectName: null, path: null, hostId: null, hostLabel: null, remote: null, matched: false, remoteHasUsage: null }
+    } else if (remoteFocused) {
+      report.focused = { workspaceId: 'w-remote', branch: 'main', displayName: 'main', projectId: 'p-remote', projectName: 'webavatar', path: '/remote/webavatar', hostId: 'ssh:ssh-h20', hostLabel: null, remote: true, matched: true, remoteHasUsage }
+      if (authorized) {
+        const base = report.projects[0]
+        report.projects.unshift({
+          ...base, id: 'p-remote', name: 'webavatar', hostId: 'ssh:ssh-h20',
+          workspaces: [{ ...base.workspaces[0], id: 'w-remote', path: '/remote/webavatar', hostId: 'ssh:ssh-h20' }],
+        })
+      }
+    } else {
+      report.focused = { workspaceId: 'w3', branch: null, displayName: 'site', projectId: 'p2', projectName: 'site', path: '/work/site', hostId: 'local', hostLabel: null, remote: false, matched: true, remoteHasUsage: null }
+    }
+    return report
+  }
+  const { get, click, settle, pluginEvents } = await mountPanel(undefined, { onDidChange: (fn) => { listener = fn } }, undefined, undefined, undefined, makeProjects)
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(get('projects-status').hidden, false)
+  assert.match(get('projects-status').textContent, /webavatar/)
+  assert.match(get('projects-status').textContent, /Settings → Plugins → Usage Meter → SSH hosts/)
+  assert.equal(get('projects-body').hidden, true, 'the local project is not shown while an unauthorized remote workspace is focused')
+  assert.equal(get('project-primary').writes, 0)
+
+  authorized = true
+  listener({ key: 'sshHosts' })
+  await settle()
+  assert.equal(get('projects-status').hidden, true)
+  assert.equal(get('projects-body').hidden, false)
+  assert.equal(get('project-title').textContent, 'webavatar')
+  assert.equal(get('projects-note').hidden, false)
+  assert.match(get('projects-note').textContent, /No SSH usage found for this remote project/)
+  assert.match(get('projects-note').textContent, /SSH hosts/)
+
+  remoteHasUsage = true
+  await pluginEvents['usage.focus']()
+  await settle()
+  assert.equal(get('projects-note').hidden, true, 'scanned remote usage removes the gentle reminder')
+
+  remoteFocused = false
+  await pluginEvents['usage.focus']()
+  await settle()
+  assert.equal(get('project-title').textContent, 'site')
+
+  missingFocus = true
+  await pluginEvents['usage.focus']()
+  await settle()
+  assert.equal(get('projects-status').hidden, false)
+  assert.match(get('projects-status').textContent, /not available in the workspace list/)
+  assert.equal(get('projects-body').hidden, true, 'an unmatched focus never falls back to the local project')
+})
+
+test('the settings dialog shows Chinese first with a smaller shaded English block and saves changed keys', async () => {
+  const saved = []
+  const settings = {
+    async get(key) {
+      if (key === undefined) return { extraClaudeFolders: '', extraCodexFolders: '', sshHosts: 'H20', disabledFolders: '', defaultRange: '7d' }
+      return undefined
+    },
+    async set(key, value) { saved.push([key, value]) },
+    onDidChange() {},
+  }
+  const { get, settle } = await mountPanel(undefined, settings)
+  get('settings-btn').listeners.click()
+  await settle()
+  assert.equal(get('settings-dlg').open, true)
+  assert.equal(get('setting-sshHosts').value, 'H20')
+  assert.equal(get('setting-defaultRange').value, '7d')
+  const html = readFileSync(new URL('../src/panel/panel.html', import.meta.url), 'utf8')
+  assert.match(html, /<span class="setting-title"><span class="setting-zh">SSH 主机<\/span><span class="setting-en" lang="en">SSH hosts<\/span><\/span>/, 'English title stays inline after the Chinese title')
+  assert.match(html, /class="setting-tip" data-tip-key="settings.tip.sshHosts"/, 'each setting title has a tips button')
+  assert.match(html, /<dialog id="settings-dlg"[\s\S]*<div id="settings-tip" class="tip settings-tip" role="tooltip" hidden><\/div>\s*<\/dialog>/, 'the tip bubble lives inside the modal dialog so it paints in the top layer')
+  assert.match(html, /<p class="setting-desc-zh"[^>]*>[^<]*SSH 主机[^<]*<\/p>\s*<p class="setting-desc-en"[^>]*lang="en">/)
+  const css = readFileSync(new URL('../src/panel/panel.css', import.meta.url), 'utf8')
+  assert.match(css, /\.setting-en \{[^}]*display: inline-block[^}]*font-size: 10\.5px/s)
+  assert.match(css, /\.setting-desc-en \{[^}]*display: block[^}]*font-size: 10\.5px[^}]*background:/s)
+  get('setting-sshHosts').value = 'H20\naliyun'
+  get('setting-defaultRange').value = '30d'
+  get('settings-save').listeners.click()
+  await settle()
+  assert.deepEqual(saved, [['sshHosts', 'H20\naliyun'], ['defaultRange', '30d']])
+  assert.equal(get('settings-dlg').open, false)
+})
+
 test('the project range refreshes the cards, daily average and active-day summary', async () => {
   const make = (input) => {
     const report = sampleProjects(input.range)

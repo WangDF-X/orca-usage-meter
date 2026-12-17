@@ -309,12 +309,12 @@ test('manifest declares the source settings as multiline strings', () => {
     assert.equal(setting.default, '')
     assert.ok(setting.description.length > 0 && setting.placeholder.length > 0)
   }
-  assert.equal(manifest.contributes.settings[0].title, 'Extra Claude Code folders | 额外 Claude Code 文件夹')
-  assert.equal(manifest.contributes.settings[1].title, 'Extra Codex folders | 额外 Codex 文件夹')
-  assert.equal(manifest.contributes.settings[2].title, 'SSH hosts | SSH 主机')
+  assert.equal(manifest.contributes.settings[0].title, '额外 Claude Code 文件夹 | Extra Claude Code folders')
+  assert.equal(manifest.contributes.settings[1].title, '额外 Codex 文件夹 | Extra Codex folders')
+  assert.equal(manifest.contributes.settings[2].title, 'SSH 主机 | SSH hosts')
   assert.match(manifest.contributes.settings[2].description, /Linux or macOS/)
   assert.match(manifest.contributes.settings[2].description, /仅支持密钥或 ssh-agent 登录/)
-  assert.equal(manifest.contributes.settings[3].title, 'Turned-off transcript folders | 已停用的记录文件夹')
+  assert.equal(manifest.contributes.settings[3].title, '已停用的记录文件夹 | Turned-off transcript folders')
   for (const setting of manifest.contributes.settings) {
     assert.match(setting.title, /[A-Za-z]/, `${setting.key} title keeps English`)
     assert.match(setting.title, /[一-鿿]/, `${setting.key} title includes Chinese`)
@@ -326,12 +326,12 @@ test('manifest declares the source settings as multiline strings', () => {
 test('manifest declares the Default range setting as a picker of the panel ranges', () => {
   const manifest = JSON.parse(readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
   const setting = manifest.contributes.settings.find((s) => s.key === 'defaultRange')
-  assert.equal(setting.title, 'Default range | 默认时间范围')
+  assert.equal(setting.title, '默认时间范围 | Default range')
   assert.match(setting.description, /面板打开时使用的时间范围/)
   assert.equal(setting.type, 'string')
   assert.equal(setting.default, '7d')
   assert.deepEqual(setting.enum, ['1d', '7d', '30d', '90d', 'all'])
-  assert.deepEqual(setting.enumLabels, ['Today | 今天', '7d | 7天', '30d | 30天', '90d | 90天', 'All | 全部'])
+  assert.deepEqual(setting.enumLabels, ['今天 | Today', '7天 | 7d', '30天 | 30d', '90天 | 90d', '全部 | All'])
   const html = readFileSync(path.join(root, 'src/panel/panel.html'), 'utf8')
   for (const range of setting.enum) assert.match(html, new RegExp(`data-range="${range}"`))
 })
@@ -1135,7 +1135,59 @@ test('the project page groups Orca workspaces, keeps unmatched usage apart, and 
   assert.equal(projects.totals.total, report.totals.total);
   assert.equal(mock.callsTo('workspace.list').length, 1, 'the project page and the report share one cached list');
   assert.equal(projects.workspacesTruncated, false);
-  assert.deepEqual(projects.focused, { workspaceId: 'w2', branch: 'feat', displayName: 'feat', projectId: 'p1', path: wt });
+  assert.deepEqual(projects.focused, { workspaceId: 'w2', branch: 'feat', displayName: 'feat', projectId: 'p1', projectName: 'app', path: wt, hostId: 'local', hostLabel: null, remote: false, matched: true, remoteHasUsage: null });
+  assert.equal(projects.remoteAuthorized, false);
+  await worker.stop();
+});
+
+test('a focused remote workspace is marked remote and only authorized SSH hosts allow its project', async () => {
+  const remote = '/home/me/webavatar';
+  const rows = () => ({
+    workspaces: [{ id: 'w-remote', kind: 'worktree', name: 'main', path: remote, branch: 'main', project: 'webavatar', projectId: 'p-remote', hostId: 'ssh:ssh-h20' }],
+    truncated: false,
+  });
+  const focus = { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] };
+  let mock = mockOrca({ focus, workspaces: rows });
+  let worker = startWorker(mock.orca, fakeScanner(() => result([])), { now: NOON, pollMs: 60_000 });
+  await worker.ready;
+  let projects = await mock.handlers.get('usage.projects')({});
+  assert.equal(projects.remoteAuthorized, false);
+  assert.equal(projects.focused.remote, true);
+  assert.equal(projects.focused.matched, true);
+  assert.equal(projects.focused.projectName, 'webavatar');
+  assert.equal(projects.focused.hostId, 'ssh:ssh-h20');
+  assert.equal(projects.focused.remoteHasUsage, false);
+  await worker.stop();
+
+  mock = mockOrca({ settings: { sshHosts: 'H20' }, focus, workspaces: rows });
+  let ssh = fakeSsh();
+  ssh.setRecords('H20', []);
+  worker = startWorker(mock.orca, fakeScanner(() => result([])), { now: NOON, pollMs: 60_000, makeSshSource: ssh.make });
+  await worker.ready;
+  projects = await mock.handlers.get('usage.projects')({});
+  assert.equal(projects.remoteAuthorized, true);
+  assert.equal(projects.focused.remote, true);
+  assert.equal(projects.focused.matched, true);
+  assert.equal(projects.focused.remoteHasUsage, false);
+  await worker.stop();
+
+  mock = mockOrca({ settings: { sshHosts: 'H20' }, focus, workspaces: rows });
+  ssh = fakeSsh();
+  ssh.setRecords('H20', [usageRecord({ host: 'ssh:H20', cwd: `${remote}/src`, sessionId: 'r1' })]);
+  worker = startWorker(mock.orca, fakeScanner(() => result([])), { now: NOON, pollMs: 60_000, makeSshSource: ssh.make });
+  await worker.ready;
+  projects = await mock.handlers.get('usage.projects')({});
+  assert.equal(projects.remoteAuthorized, true);
+  assert.equal(projects.focused.remoteHasUsage, true);
+  await worker.stop();
+
+  mock = mockOrca({ workspaces: () => ({ workspaces: [], truncated: false }), focus: { workspaceId: 'missing', branch: 'lost', displayName: 'lost', terminals: [] } });
+  worker = startWorker(mock.orca, fakeScanner(() => result([])), { now: NOON, pollMs: 60_000 });
+  await worker.ready;
+  projects = await mock.handlers.get('usage.projects')({});
+  assert.equal(projects.focused.matched, false);
+  assert.equal(projects.focused.remote, null);
+  assert.equal(projects.focused.path, null);
   await worker.stop();
 });
 

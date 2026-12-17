@@ -194,13 +194,24 @@ Usage Meter reads:
 - **Linux or macOS SSH hosts** that you add explicitly under **Settings → Plugins → Usage Meter** → **SSH hosts**, using a `~/.ssh/config` alias or `user@host`;
 - optional extra folders for local transcripts under the same settings.
 
-SSH scanning is opt-in: Usage Meter only connects to hosts and aliases listed in **SSH hosts**. When no SSH host is configured or a remote host cannot be read, the panel reminds you to add or authorize it there; key or ssh-agent login is required. Remote usage and sessions appear in Global and Session; Projects follows the workspaces Orca lists for this machine.
+SSH scanning is opt-in: Usage Meter only connects to hosts and aliases listed in **SSH hosts**. When no SSH host is configured or a remote host cannot be read, the panel reminds you to add or authorize it there; key or ssh-agent login is required. Projects follows Orca’s workspace list; if Orca focuses a remote workspace while no SSH host is authorized, that project stays hidden and the page shows a reminder until you add a host. Remote usage and sessions appear in Global and Session.
 
 Remote session details, title fallbacks and OpenCode/Antigravity reads use the host’s Python 3 and its built-in `sqlite3` module. OpenCode reads only new or changed assistant messages; databases and transcripts are not copied over SSH.
 
 Open **Sources** in Global usage to check a source’s status or turn a folder off.
 
 Usage is processed locally. Price requests only download public price lists; no usage data is sent. The plugin caches usage metadata, not message text or tool output.
+
+## Known gaps and Orca API dependencies
+
+Usage Meter uses only Orca’s public plugin APIs, public Host API calls and the user’s own local files or explicit SSH authorization. It does not read Orca’s private profile files or start SSH connections without `sshHosts`.
+
+Things still waiting on official Orca APIs or deliberate follow-up work:
+
+- **Per-host remote authorization prompts.** `workspace.list` exposes a remote `hostId` such as `runtime:<environment>` or `ssh:<connection>`, but not the mapping to the `~/.ssh/config` alias used in **SSH hosts**. Enabling any SSH host therefore unlocks remote project rows in Projects. A focused remote project on another, unconfigured host can show Orca’s workspace metadata with no scanned usage; the project page adds a reminder when no SSH usage is found for it. Exact per-host authorization prompts need a public host-mapping API.
+- **Paired remote workspace discovery.** Projects uses only `workspace.list`. Paired-server workspaces that Orca does not list there cannot be discovered without reading Orca’s private state, which the plugin no longer does. This needs a public API for remote/paired workspaces.
+- **Remote usage and session details.** Orca has no public API for remote agent transcripts, SQLite usage databases, titles or session context yet. Until it does, remote reads run over the user’s own SSH login: key or ssh-agent only, Linux/macOS host, and Python 3 with `sqlite3` for OpenCode/Antigravity data and session details. Passwords are not supported.
+- **Settings typography.** Orca renders contributed setting titles and descriptions as plain single-line text without locale or styling hooks. The plugin panel provides a styled bilingual settings dialog (gear icon): Chinese titles are followed inline by smaller English titles, English descriptions sit on their own shaded line, and each setting has a tips button; the native Orca settings page keeps both languages in plain text.
 
 ## Troubleshooting
 

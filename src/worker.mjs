@@ -8,7 +8,7 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 import { compact } from './core/format.mjs';
 import { buildReport, todayUsage } from './core/report.mjs';
-import { buildWorkspaceReport, usableWorkspacePath } from './core/workspaces.mjs';
+import { buildWorkspaceReport, createWorkspaceMatcher, usableWorkspacePath } from './core/workspaces.mjs';
 
 import { normalizeQuery } from './core/query.mjs';
 import { createRecordStore } from './core/record-store.mjs';
@@ -321,12 +321,14 @@ export function startWorker(orca, scanner, {
       caseInsensitive: platform === 'win32',
     });
     const focused = await focusedWorkspace(listing.rows);
+    if (focused?.remote) focused.remoteHasUsage = hasRemoteProjectUsage(gathered.records, report, focused);
     return {
       ...report,
       sources: gathered.statuses,
       workspaceError: listing.error,
       workspacesTruncated: listing.truncated,
       focused,
+      remoteAuthorized: sources.size > 0,
     };
   }
 
@@ -348,7 +350,13 @@ export function startWorker(orca, scanner, {
       branch: candidate.branch ?? row.branch ?? null,
       displayName: candidate.displayName ?? row.name ?? null,
       projectId: row.projectId ?? null,
+      projectName: row.project ?? null,
       path: row.path,
+      hostId: row.hostId ?? null,
+      hostLabel: row.hostLabel ?? null,
+      remote: isRemoteHostId(row.hostId),
+      matched: true,
+      remoteHasUsage: null,
     });
     // Strong identity first across every candidate, then the branch/name fallback for older contexts
     // that carry no usable workspace id.
@@ -371,8 +379,35 @@ export function startWorker(orca, scanner, {
       branch: typeof primary.branch === 'string' ? primary.branch : null,
       displayName: typeof primary.displayName === 'string' ? primary.displayName : null,
       projectId: null,
+      projectName: null,
       path: null,
+      hostId: null,
+      hostLabel: null,
+      remote: null,
+      matched: false,
+      remoteHasUsage: null,
     };
+  }
+
+  // Whether any SSH-scanned record belongs to the focused remote project. Remote workspace
+  // metadata comes from Orca even when the host is not in sshHosts; this keeps the project page
+  // honest about the absence of remote usage.
+  function hasRemoteProjectUsage(records, report, focused) {
+    const table = asTable(records);
+    const project = report.projects.find((entry) => (focused.projectId && entry.id === focused.projectId)
+      || (focused.path && entry.workspaces?.some((workspace) => workspace.path === focused.path)));
+    const paths = (project?.workspaces ?? []).map((workspace) => workspace.path).filter(usableWorkspacePath);
+    if (focused.path && usableWorkspacePath(focused.path) && !paths.includes(focused.path)) paths.push(focused.path);
+    if (!paths.length) return false;
+    const match = createWorkspaceMatcher(paths.map((path) => ({ path })), { caseInsensitive: platform === 'win32' });
+    const { names, length, host, cwd } = table;
+    for (let i = 0; i < length; i++) {
+      const hostName = host[i] >= 0 ? names[host[i]] : undefined;
+      if (!hostName || hostName === 'local') continue;
+      const cwdName = cwd[i] >= 0 ? names[cwd[i]] : undefined;
+      if (match(cwdName)) return true;
+    }
+    return false;
   }
 
   // Resolves titles missing from the regular SSH scan (Codex state_*.sqlite threads and Claude
@@ -1027,6 +1062,10 @@ function instanceIdFromId(id) {
   if (typeof id !== 'string') return null;
   const match = /(?:^|:)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(id);
   return match ? match[1] : null;
+}
+
+function isRemoteHostId(hostId) {
+  return typeof hostId === 'string' && hostId !== '' && hostId !== 'local';
 }
 
 function workspaceIdentityMatches(row, context) {
