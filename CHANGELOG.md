@@ -1,5 +1,49 @@
 # Changelog / 更新日志
 
+## 1.1.1 — 2026-12-18
+
+### English
+
+Compliance re-release of 1.1.0. It keeps the 1.1.0 feature set below and fixes the issues that blocked community review.
+
+#### Compliance revision
+
+- Remote SSH sources now come only from hosts explicitly listed in **SSH hosts**; automatic discovery from Orca’s private `profile-state.db`, saved targets and sidecar files was removed. Key or ssh-agent login only.
+- Removed paired remote workspace discovery that read Orca private files and invoked the Orca CLI. Projects follows Orca’s public workspace list; a focused remote workspace stays hidden with an authorization prompt when no SSH host is configured, and an authorized remote project with no SSH usage shows a gentle reminder.
+- Added SSH setup and authorization reminders in Global, Session and Projects, plus a styled bilingual settings dialog (gear icon) with Chinese-first labels, inline English titles, shaded English descriptions and per-setting tips.
+- Documented current gaps and official Orca API dependencies in both READMEs.
+
+#### 1.1.0 features included
+
+- Remote SSH scanning for explicitly configured hosts and `~/.ssh/config` aliases, including custom SSH ports. Remote OpenCode and Antigravity databases are queried on the host with Python 3 and its built-in `sqlite3` module; databases and transcripts are never copied over SSH.
+- Remote session details are fetched on demand: Claude, Codex, OpenCode (v1 and v2 schema) and Antigravity provide context usage and performance statistics using the same logic as local sessions, with compact cached results invalidated by remote file state.
+- Improved remote session titles: Codex uses `session_index.jsonl` first and falls back to the `threads` table in the newest remote `state_*.sqlite`; Claude uses `sessions-index.json` and transcript title fallbacks. Resolved titles persist in the SSH cache.
+- Redesigned session picker as a machine → project → session drill-down, with project/session counts, recent activity, open-session markers, breadcrumb navigation, search across every machine and a context path in results. Switching sessions shows a spinner, the pending title and a host-specific loading hint.
+- Projects follows Orca’s workspace list, with host-qualified workspace identities keeping same-named branches from colliding across machines, plus workspace filtering.
+- In Projects, choosing Today (or a custom range covering a single day) shows a 24-hour token distribution chart with per-hour tooltips, latest and peak readings, active-hour counts and workspace-filter support.
+- Added regression coverage for remote SSH scanning, authorization gating, local/remote detail parity for every supported agent, remote title fallbacks, one-day hourly buckets and the Projects Today chart.
+
+### 简体中文
+
+1.1.0 的合规修订版。保留下方 1.1.0 的功能，并修复社区审核未通过的问题。
+
+#### 合规修订
+
+- 远程 SSH 来源现在只来自用户在 **SSH 主机** 中显式填写的主机；移除了从 Orca 私有 `profile-state.db`、已保存目标和 sidecar 文件自动发现主机的逻辑。仅支持密钥或 ssh-agent 登录。
+- 移除了通过读取 Orca 私有文件并调用 Orca CLI 实现的 paired remote workspace 发现。项目页只跟随 Orca 公共工作区列表；未配置 SSH 主机时，聚焦远程工作区会隐藏项目并提示授权；已授权远程项目没有 SSH 用量时会显示温和提醒。
+- 全局页、会话选择器和项目页新增 SSH 配置与授权提示；新增带样式的双语设置弹窗（齿轮图标），中文标题在前、英文标题紧随其后，英文说明使用独立背景，并为每个设置提供 tips 说明。
+- 中英文 README 新增“待解决的问题与 Orca 官方 API 依赖”章节。
+
+#### 包含的 1.1.0 功能
+
+- 支持用户显式配置的 SSH 主机和 `~/.ssh/config` 别名远程 SSH 用量扫描，并支持自定义 SSH 端口；OpenCode 与 Antigravity 数据库在远端通过 Python 3 和内置 `sqlite3` 模块查询，不会通过 SSH 复制数据库或会话记录。
+- 远程会话详情按需读取：Claude、Codex、OpenCode（兼容 v1 和 v2 表结构）以及 Antigravity 在会话页提供上下文占用和性能统计，复用本地会话的计算逻辑；只缓存紧凑结果，并按远端文件状态失效。
+- 完善远程会话标题：Codex 优先读取 `session_index.jsonl`，缺失时回退到最新远端 `state_*.sqlite` 的 `threads` 表；Claude 优先读取 `sessions-index.json`，再回退到会话记录标题。解析出的标题会持久化到 SSH 缓存。
+- 会话选择器改为“机器 → 项目 → 会话”层级钻取，显示项目/会话数量、最近活跃、已打开标记、面包屑返回，支持跨所有机器搜索并在结果中显示主机与项目位置；切换会话时显示加载动画、待打开会话标题和带主机名的提示。
+- 项目页跟随 Orca 工作区列表，支持带主机限定的工作区标识，避免不同机器上同名分支冲突，并支持工作区筛选。
+- 项目页选择“今天”（或自定义单日范围）时显示 24 小时 Token 时段分布图，支持每小时悬停提示、最近与峰值用量、活跃小时数以及工作区筛选联动。
+- 补充了远程 SSH 扫描、授权拦截、各 Agent 本地/远程明细一致性、远程标题回退、单日小时分桶和项目页今日图表等回归测试。
+
 ## 1.1.0 — 2026-12-16
 
 ### English
