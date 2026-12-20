@@ -110,6 +110,8 @@ export function createSshSource({
       for (const [key, title] of parseTitles(listingText)) sessionTitles.set(key, title);
       const opencodeListing = parseOpencodeListing(listingText);
       const antigravityListing = parseAntigravityListing(listingText);
+      // Reparse cached Antigravity tables with session-scoped response keys once.
+      for (const file of antigravityListing) file.key = 'response-v2:' + file.key;
       const seen = new Set();
       const jobs = [];
       for (const file of [...listing, ...opencodeListing, ...antigravityListing]) {

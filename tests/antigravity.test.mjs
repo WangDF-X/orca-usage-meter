@@ -32,6 +32,43 @@ async function conversation(t) {
   return { home, dir, id, file, db, scanner };
 }
 
+test('shared side-question history counts once globally and remains in each session', { skip: !sqlite }, async (t) => {
+  const { dir, id, file, db, scanner } = await conversation(t);
+  const at = 1800000000;
+  function generation(response, time = at, input = 100, model = 'gemini') {
+    const usage = wire([2, input], [3, 20], [9, 5], [10, 15], [11, response]);
+    return wire([1, wire([4, usage], [19, model], ...(time ? [[9, wire([4, wire([1, time])])]] : []))]);
+  }
+  const insert = 'INSERT INTO gen_metadata VALUES (?, ?)';
+  db.prepare(insert).run(1, generation('shared'));
+  const childId = '00000000-0000-4000-8000-000000000002';
+  const childFile = path.join(dir, childId + '.db');
+  await fs.copyFile(file, childFile);
+  const child = new sqlite.DatabaseSync(childFile);
+  try {
+    child.prepare(insert).run(2, generation('new'));
+  } finally { child.close(); }
+
+  const result = await scanner.scan();
+  assert.equal(result.records.length, 2);
+  const index = createSessionIndex();
+  index.update(result.sources.map(s => s.table));
+  assert.equal(index.summarize(sessionKey('antigravity', 'local', id)).total, 120);
+  assert.equal(index.summarize(sessionKey('antigravity', 'local', childId)).total, 240);
+
+  const add = db.prepare(insert);
+  add.run(2, generation('shared', at + 1));
+  add.run(3, generation('shared', at, 101));
+  add.run(4, generation('shared', at, 100, 'other'));
+  add.run(5, generation('', at));
+  add.run(6, generation('estimated', null));
+  const sibling = path.join(dir, '00000000-0000-4000-8000-000000000003.db');
+  await fs.copyFile(file, sibling);
+  assert.equal((await scanner.scan({ force: true })).records.length, 9);
+  await fs.unlink(sibling);
+  assert.equal((await scanner.scan({ force: true })).records.length, 7);
+});
+
 test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a changed conversation', { skip: !sqlite }, async (t) => {
   const { home, dir, id, file, db, scanner } = await conversation(t);
   const first = new Date(2026, 9, 1, 10).getTime();
@@ -54,7 +91,7 @@ test('Antigravity CLI reads usage metadata, skips invalid counts, and updates a 
   assert.equal(firstScan.records.length, 1);
   assert.match(firstScan.folders.find(({ kind }) => kind === 'antigravity').message, /1 unsupported usage record/);
   assert.deepEqual(firstScan.records.recordAt(0), {
-    key: JSON.stringify(['antigravity', id, 'one']), provider: 'antigravity', ts: new Date(first).toISOString(), model: 'gemini-4-hydrogen',
+    key: JSON.stringify(['antigravity', 'response', 'one', first, 'gemini-4-hydrogen', 100, 20, 5, 50, 7]), provider: 'antigravity', ts: new Date(first).toISOString(), model: 'gemini-4-hydrogen',
     project: 'example-project', sessionId: id, input: 100, output: 20, cacheRead: 50, cacheWrite: 7, cacheWrite1h: 0, cwd, host: 'local',
   });
 
