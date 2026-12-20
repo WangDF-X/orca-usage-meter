@@ -12,7 +12,63 @@ const MAX_TIME = Date.UTC(2100, 0, 1);
 
 export function createAntigravitySource({ platform, env, home, fs, names }) {
   const p = pathFor(platform);
-  const dir = p.join(homeDir({ platform, env, home }), '.gemini', 'antigravity-cli', 'conversations');
+  const base = homeDir({ platform, env, home });
+  const root = p.join(base, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+  const scanners = new Map();
+  return { scan, reset: () => scanners.clear() };
+
+  async function scan(options = {}) {
+    const dirs = new Set([p.join(base, '.gemini', 'antigravity-cli', 'conversations')]);
+    const sources = [], folders = [];
+    let changed = false;
+    const warnings = new Set();
+    const off = isTurnedOff(root, options.disabled, platform);
+    // Orca isolates each managed session. Inspect only immediate, real directories.
+    if (platform === 'darwin' && !off) {
+      try {
+        const entries = await fs.readdir(root, { withFileTypes: true });
+        for (const item of entries) {
+          if (!item.isDirectory()) continue;
+          const dir = p.join(root, item.name, 'conversations');
+          try {
+            if ((await fs.lstat(dir)).isDirectory()) dirs.add(dir);
+          } catch (err) { if (err.code !== 'ENOENT') throw err; }
+        }
+      } catch (err) {
+        if (err.code !== 'ENOENT') warnings.add('Cannot list Orca sessions');
+      }
+    }
+    for (const dir of scanners.keys()) if (!dirs.has(dir)) changed = scanners.delete(dir) || changed;
+    let files = 0, records = 0, latestRecordAt = null;
+    for (const dir of dirs) {
+      if (!scanners.has(dir)) scanners.set(dir, directoryScanner(dir, p, platform, fs, names));
+      const result = await scanners.get(dir).scan(options);
+      sources.push(...result.sources);
+      changed ||= result.changed;
+      const f = result.folder;
+      if (!f) continue;
+      if (!dir.startsWith(root + p.sep)) {
+        folders.push(f);
+        continue;
+      }
+      files += f.files;
+      records += f.records;
+      if (f.latestRecordAt && (!latestRecordAt || f.latestRecordAt > latestRecordAt)) latestRecordAt = f.latestRecordAt;
+      if (f.message) warnings.add(f.message);
+    }
+    if (files || warnings.size || off) {
+      folders.push({
+        path: root, kind: 'antigravity', source: 'default', files, records, latestRecordAt,
+        state: off ? 'off' : warnings.size ? 'warning' : records ? 'ok' : 'empty',
+        ...(warnings.size ? { message: [...warnings].join('; ') } : {}),
+      });
+    }
+    // The shared record store deduplicates by session and response across all roots.
+    return { sources, folders, changed };
+  }
+}
+
+function directoryScanner(dir, p, platform, fs, names) {
   const cached = new Map();
 
   return { scan, reset: () => cached.clear() };

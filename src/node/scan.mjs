@@ -194,7 +194,7 @@ export function createScanner({
       return publicFolder({ ...folder, files: folder.paths.size, records: rows, latestRecordAt: latest > -Infinity ? new Date(latest).toISOString() : null });
     });
     statuses.push(publicFolder(opencodeRun.folder));
-    if (antigravityRun.folder) statuses.push(publicFolder(antigravityRun.folder));
+    for (const folder of antigravityRun.folders) statuses.push(publicFolder(folder));
     return {
       records,
       sources,
