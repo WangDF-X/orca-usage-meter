@@ -32,7 +32,9 @@ export function createAntigravitySource({ platform, env, home, fs, names }) {
           const dir = p.join(root, item.name, 'conversations');
           try {
             if ((await fs.lstat(dir)).isDirectory()) dirs.add(dir);
-          } catch (err) { if (err.code !== 'ENOENT') throw err; }
+          } catch (err) {
+            if (err.code !== 'ENOENT') warnings.add('Cannot inspect some Orca sessions');
+          }
         }
       } catch (err) {
         if (err.code !== 'ENOENT') warnings.add('Cannot list Orca sessions');

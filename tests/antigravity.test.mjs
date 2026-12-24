@@ -172,10 +172,10 @@ function wire(...fields) {
 }
 
 test('macOS discovers isolated Orca conversations, deduplicates copies and honors the root toggle',
-  { skip: !sqlite || process.platform === 'win32' }, async (t) => {
+  { skip: !sqlite }, async (t) => {
     const { home, file, db } = await conversation(t);
     const scanner = createScanner({ home, env: {}, platform: 'darwin', threads: 0 });
-    const root = path.join(home, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+    const root = path.posix.join(home, 'Library', 'Application Support', 'Orca', 'agy-sessions');
     const dir = path.join(root, 'managed', 'conversations');
     const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
     db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'])]));
@@ -193,3 +193,36 @@ test('macOS discovers isolated Orca conversations, deduplicates copies and honor
     await fs.rm(dir, { recursive: true });
     assert.equal((await scanner.scan({ force: true })).records.length, 1);
   });
+
+test('macOS keeps scanning Orca sessions after a permission error', { skip: !sqlite }, async (t) => {
+  const { home, file, db } = await conversation(t);
+  const root = path.posix.join(home, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+  const dir = path.posix.join(root, 'valid', 'conversations');
+  await fs.mkdir(dir, { recursive: true });
+  const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'])]));
+  await fs.copyFile(file, path.posix.join(dir, path.basename(file)));
+
+  const sessionFs = {
+    ...fs,
+    async readdir(folder, options) {
+      const entries = await fs.readdir(folder, options);
+      if (folder === root) entries.unshift({ name: 'blocked', isDirectory: () => true });
+      return entries;
+    },
+    async lstat(folder) {
+      if (folder === path.posix.join(root, 'blocked', 'conversations')) {
+        throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+      }
+      return fs.lstat(folder);
+    },
+  };
+  const scanner = createScanner({ home, env: {}, platform: 'darwin', fs: sessionFs, threads: 0 });
+  scanner.setExtraRoots({ disabled: [path.posix.join(home, '.gemini', 'antigravity-cli', 'conversations')] });
+  const result = await scanner.scan({ force: true });
+  const managed = result.folders.find((f) => f.path === root);
+  assert.equal(managed?.state, 'warning');
+  assert.equal(managed.records, 1);
+  assert.equal(result.records.length, 1);
+  assert.match(managed.message, /Cannot inspect some Orca sessions/);
+});
