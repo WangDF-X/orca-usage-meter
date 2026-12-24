@@ -179,7 +179,7 @@ export function readConversationBlobs({ metadata, gens = [], steps = [], mtime =
     }
     if (input + output + cacheRead + cacheWrite === 0) continue;
     generations.push({
-      idx, response: text(usage.get(11)), at: timestamp(fields(model.get(9))?.get(4)),
+      idx, thinking, response: text(usage.get(11)), at: timestamp(fields(model.get(9))?.get(4)),
       model: modelIdOf(model), input, output, cacheRead, cacheWrite,
       durationMs: duration(model.get(11)), firstMs: duration(model.get(12)),
     });
@@ -215,7 +215,13 @@ export function readConversationBlobs({ metadata, gens = [], steps = [], mtime =
     }
     if (!recordedAt) approximate++;
     latestAt = Math.max(latestAt, at);
-    const key = JSON.stringify(['antigravity', sessionId, row.response || row.idx]);
+    // Side questions can inherit the same generation history in separate databases.
+    // Keep sessionId on the row for session views. Only share keys for measured
+    // responses, never for a local index or an inferred conversation/file time.
+    const key = row.response.trim() && recordedAt != null
+      ? JSON.stringify(['antigravity', 'response', row.response, recordedAt, row.model,
+          row.input, row.output, row.thinking, row.cacheRead, row.cacheWrite])
+      : JSON.stringify(['antigravity', sessionId, row.response || row.idx]);
     table.push(key, at, 'antigravity', row.model, project, sessionId, cwd, host, row.input, row.output, row.cacheRead, row.cacheWrite, 0);
     const durationMs = row.durationMs ?? step?.durationMs;
     const firstMs = row.firstMs ?? step?.firstMs;
