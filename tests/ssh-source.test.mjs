@@ -4,11 +4,14 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { createSshSource, explain, sshArgs } from '../src/node/ssh-source.mjs';
 import { parseListing, parseTitles, createReadParser } from '../src/node/ssh-script.mjs';
 import { sessionKey } from '../src/core/sessions.mjs';
 import { parseCodexTranscript } from '../src/core/records.mjs';
 import { mergeTables } from '../src/core/record-store.mjs';
+import { encodeTable } from '../src/core/table-codec.mjs';
 import { tableFromRecords } from '../src/core/table.mjs';
 
 const isWin = process.platform === 'win32';
@@ -554,4 +557,132 @@ test('the shell fallback also reports a rewritten file instead of tailing it', {
   });
   const done = out.split('\n').filter((l) => l.startsWith('\u001eN'));
   assert.deepEqual(done, ['\u001eN\t-1', '\u001eN\t5']);
+});
+
+test('stale Antigravity SSH cache entries without response-v2 prefix are reparsed once and deduplicated', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ssh-agy-cache-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const cacheFile = path.join(dir, 'ssh-box.json');
+  const parentId = '00000000-0000-4000-8000-000000000001';
+  const childId = '00000000-0000-4000-8000-000000000002';
+  const parentPath = `/home/me/.gemini/antigravity-cli/conversations/${parentId}.db`;
+  const childPath = `/home/me/.gemini/antigravity-cli/conversations/${childId}.db`;
+  const rawKey = '100:200|0:0';
+  const at = 1800000000 * 1000;
+  const legacyState = (sessionId, responses) => ({
+    result: {
+      table: encodeTable(tableFromRecords(responses.map((response) => ({
+        key: JSON.stringify(['antigravity', sessionId, response]),
+        ts: new Date(at).toISOString(),
+        provider: 'antigravity',
+        model: 'gemini-4-hydrogen',
+        project: 'proj',
+        sessionId,
+        cwd: '/home/me/proj',
+        host: 'ssh:box',
+        input: 100,
+        output: 20,
+        cacheRead: 50,
+        cacheWrite: 7,
+        cacheWrite1h: 0,
+      })))),
+      performance: [],
+      skipped: 0,
+      approximate: 0,
+      latestAt: at,
+    },
+  });
+  await fsp.writeFile(cacheFile, JSON.stringify({
+    version: 5,
+    host: 'box',
+    files: {
+      [parentPath]: { key: rawKey, offset: 0, kind: 'antigravity', ctx: { sessionId: parentId }, state: legacyState(parentId, ['shared']) },
+      [childPath]: { key: rawKey, offset: 0, kind: 'antigravity', ctx: { sessionId: childId }, state: legacyState(childId, ['shared', 'child-only']) },
+    },
+  }));
+
+  const varint = (value) => {
+    let n = value;
+    const bytes = [];
+    while (n >= 128) {
+      bytes.push((n % 128) + 128);
+      n = Math.floor(n / 128);
+    }
+    return Buffer.from([...bytes, n]);
+  };
+  const wire = (...fields) => Buffer.concat(fields.flatMap(([id, value]) => {
+    if (typeof value === 'number') return [varint(id * 8), varint(value)];
+    const bytes = Buffer.from(value);
+    return [varint(id * 8 + 2), varint(bytes.length), bytes];
+  }));
+  const stamp = (ms) => wire([1, ms / 1000]);
+  const meta = wire([1, wire([1, 'file:///home/me/proj'])], [2, stamp(at)]).toString('base64');
+  const gen = (response) => wire([1, wire(
+    [4, wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, response])],
+    [19, 'gemini-4-hydrogen'],
+    [9, wire([4, stamp(at)])],
+  )]).toString('base64');
+
+  const scripts = [];
+  const fakeSpawn = () => {
+    const proc = new EventEmitter();
+    proc.stdin = new PassThrough();
+    proc.stdout = new PassThrough();
+    proc.stderr = new PassThrough();
+    proc.kill = () => {};
+    let script = '';
+    proc.stdin.setEncoding('utf8');
+    proc.stdin.on('data', (chunk) => { script += chunk; });
+    proc.stdin.on('end', () => {
+      scripts.push(script);
+      const isListing = !script.includes(parentPath);
+      if (isListing) {
+        proc.stdout.end(`\x1eA\t${rawKey}\t${parentPath}\n\x1eA\t${rawKey}\t${childPath}\n\x1eE\n`);
+      } else {
+        const parentLines = [
+          JSON.stringify({ m: meta, time: at }),
+          JSON.stringify({ g: 1, d: gen('shared') }),
+        ].join('\n');
+        const childLines = [
+          JSON.stringify({ m: meta, time: at }),
+          JSON.stringify({ g: 1, d: gen('shared') }),
+          JSON.stringify({ g: 2, d: gen('child-only') }),
+        ].join('\n');
+        proc.stdout.end(
+          `\x1eB\t${parentPath}\n${parentLines}\n\x1eN\t0\n` +
+          `\x1eB\t${childPath}\n${childLines}\n\x1eN\t0\n\x1eE\n`,
+        );
+      }
+      queueMicrotask(() => proc.emit('close', 0));
+    });
+    return proc;
+  };
+
+  const first = createSshSource({ host: 'box', cacheFile, spawn: fakeSpawn, minIntervalMs: 0 });
+  try {
+    const res = await first.scan();
+    assert.equal(res.status.state, 'ok', res.status.message);
+    assert.equal(scripts.length, 2, 'stale Antigravity cache triggers one listing and one read');
+    assert.equal(res.records.length, 2, 'shared history is deduplicated after reparsing');
+    assert.deepEqual(
+      res.records.toRecords().map((r) => JSON.parse(r.key).slice(0, 3)),
+      [['antigravity', 'response', 'shared'], ['antigravity', 'response', 'child-only']],
+    );
+  } finally {
+    await first.close();
+  }
+
+  const saved = JSON.parse(await fsp.readFile(cacheFile, 'utf8'));
+  assert.equal(saved.files[parentPath].key, `response-v2:${rawKey}`);
+  assert.equal(saved.files[childPath].key, `response-v2:${rawKey}`);
+
+  const second = createSshSource({ host: 'box', cacheFile, spawn: fakeSpawn, minIntervalMs: 0 });
+  try {
+    const res = await second.scan();
+    assert.equal(res.status.state, 'ok', res.status.message);
+    assert.equal(scripts.length, 3, 'migrated cache skips reading unchanged Antigravity databases');
+    assert.equal(res.records.length, 2);
+  } finally {
+    await second.close();
+  }
 });
