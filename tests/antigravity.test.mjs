@@ -170,3 +170,26 @@ function wire(...fields) {
     return [varint(id * 8 + 2), varint(bytes.length), bytes];
   }));
 }
+
+test('macOS discovers isolated Orca conversations, deduplicates copies and honors the root toggle',
+  { skip: !sqlite || process.platform === 'win32' }, async (t) => {
+    const { home, file, db } = await conversation(t);
+    const scanner = createScanner({ home, env: {}, platform: 'darwin', threads: 0 });
+    const root = path.join(home, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+    const dir = path.join(root, 'managed', 'conversations');
+    const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
+    db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'])]));
+    assert.equal((await scanner.scan({ force: true })).records.length, 1);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.copyFile(file, path.join(dir, path.basename(file)));
+    await fs.copyFile(file, path.join(dir, '00000000-0000-4000-8000-000000000001.db'));
+    const result = await scanner.scan({ force: true });
+    assert.equal(result.folders.find((f) => f.path === root)?.files, 2);
+    assert.equal(result.records.length, 2);
+    scanner.setExtraRoots({ disabled: [root] });
+    assert.equal((await scanner.scan({ force: true })).records.length, 1);
+    scanner.setExtraRoots({ disabled: [] });
+    assert.equal((await scanner.scan({ force: true })).records.length, 2);
+    await fs.rm(dir, { recursive: true });
+    assert.equal((await scanner.scan({ force: true })).records.length, 1);
+  });
