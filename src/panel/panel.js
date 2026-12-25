@@ -1145,9 +1145,9 @@ function renderWorkspaceTable(workspaces, selectedId = 'all') {
     const archived = workspace.archived ? `<span class="project-pill">${esc(t('projects.archived'))}</span>` : ''
     const meta = branch || archived ? `<span class="project-ws-meta">${branch}${archived}</span>` : ''
     return `<tr class="${selected ? 'is-selected' : ''}">
-      <td><button type="button" class="project-ws-name" data-workspace-id="${esc(key)}" aria-pressed="${selected}" title="${esc(t('projects.selectWorkspace', { name: workspace.name }))}">${esc(workspace.name)}</button>${meta}</td>
+      <td><button type="button" class="project-ws-name" data-workspace-id="${esc(key)}" aria-pressed="${selected}" title="${esc(workspace.name)}" aria-label="${esc(t('projects.selectWorkspace', { name: workspace.name }))}">${esc(workspace.name)}</button>${meta}</td>
       <td class="muted">${esc(t(workspace.kind === 'folder' ? 'projects.folder' : 'projects.worktree'))}</td>
-      <td class="project-ws-tokens"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span>${esc(compact(workspace.total))}</span></td>
+      <td class="project-ws-tokens"><span class="project-ws-tokens-inner"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span class="project-ws-tokens-val">${esc(compact(workspace.total))}</span></span></td>
       <td>${esc(cost)}</td>
       <td>${esc(workspace.sessions.toLocaleString(getLocale()))}</td>
       <td class="muted">${esc(workspace.lastAt ? shortDate(workspace.lastAt) : '—')}</td>

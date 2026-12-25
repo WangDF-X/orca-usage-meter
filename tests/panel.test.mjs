@@ -1215,6 +1215,26 @@ test('the workspace filter still exposes a project with one workspace', async ()
   assert.match(get('project-meta').innerHTML, /site/)
 })
 
+test('long workspace names truncate with an ellipsis and expose the full name on hover', async () => {
+  const longName = 'feature/very-long-workspace-name-<check>-without-wrapping'
+  const data = sampleProjects()
+  data.projects[1].workspaces[0].name = longName
+  data.focused = { ...data.focused, workspaceId: 'w3', projectId: 'p2', path: '/w/site' }
+  const { get, click, settle } = await mountPanel(undefined, undefined, undefined, undefined, undefined, () => data)
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  const html = get('project-workspaces').innerHTML
+  assert.match(html, /class="project-ws-name"[^>]*title="feature\/very-long-workspace-name-&lt;check&gt;-without-wrapping"/)
+  assert.match(html, /aria-label="Filter by feature\/very-long-workspace-name-&lt;check&gt;-without-wrapping"/)
+  const built = readFileSync(`${root}panel/index.html`, 'utf8')
+  assert.match(built, /\.project-ws-name\s*\{[^}]*overflow:\s*hidden;[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/)
+  assert.match(built, /\.project-ws-table td:first-child\s*\{[^}]*max-width:\s*220px;/)
+  assert.doesNotMatch(built, /\.project-ws-tokens\s*\{[^}]*display:\s*flex/)
+  assert.match(built, /\.project-ws-table td\s*\{[^}]*vertical-align:\s*middle;/)
+  assert.match(built, /\.project-ws-tokens-inner\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/)
+  assert.match(built, /\.project-ws-tokens-val\s*\{[^}]*min-width:\s*7ch;[^}]*text-align:\s*right;/)
+})
+
 
 test('the project page shows an hourly token distribution for a one-day range', async () => {
   const hourly = new Array(24).fill(0);

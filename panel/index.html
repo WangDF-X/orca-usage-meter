@@ -365,13 +365,13 @@ details.session-section > summary:hover { background: color-mix(in srgb, var(--s
 .project-activity-bars { height: 56px; margin-top: 10px; }
 .project-activity-reading { margin-top: 9px; }
 .project-ws-table { min-width: 520px; }
-.project-ws-table td { white-space: nowrap; }
+.project-ws-table td { white-space: nowrap; vertical-align: middle; }
 .project-ws-table th:first-child,
 .project-ws-table td:first-child,
 .project-ws-table th:nth-child(2),
 .project-ws-table td:nth-child(2) { text-align: left; }
-.project-ws-table td:first-child { min-width: 150px; white-space: normal; }
-.project-ws-name { display: block; font-weight: 570; overflow-wrap: anywhere; }
+.project-ws-table td:first-child { min-width: 150px; max-width: 220px; white-space: normal; }
+.project-ws-name { display: block; max-width: min(100%, 220px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 570; }
 button.project-ws-name { border: 0; background: transparent; color: var(--fg); font: inherit; font-weight: 570; text-align: start; padding: 0; cursor: pointer; }
 button.project-ws-name:hover { color: var(--s1); text-decoration: underline; text-underline-offset: 2px; }
 button.project-ws-name:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
@@ -381,7 +381,8 @@ button.project-ws-name:focus-visible { outline: 2px solid var(--s1); outline-off
 .project-ws-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 3px; }
 .project-ws-branch { font-size: 10.5px; color: var(--muted-fg); }
 .project-ws-branch::before { content: "⑂"; margin-right: 3px; }
-.project-ws-tokens { display: flex; align-items: center; gap: 8px; }
+.project-ws-tokens-inner { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+.project-ws-tokens-val { min-width: 7ch; text-align: right; }
 .project-ws-bar { display: inline-block; width: 52px; height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--muted-fg) 18%, transparent); overflow: hidden; flex: none; }
 .project-ws-bar i { display: block; height: 100%; border-radius: inherit; background: var(--s1); }
 .project-models { min-width: 0; overflow-x: auto; }
@@ -5659,9 +5660,9 @@ function renderWorkspaceTable(workspaces, selectedId = 'all') {
     const archived = workspace.archived ? `<span class="project-pill">${esc(t('projects.archived'))}</span>` : ''
     const meta = branch || archived ? `<span class="project-ws-meta">${branch}${archived}</span>` : ''
     return `<tr class="${selected ? 'is-selected' : ''}">
-      <td><button type="button" class="project-ws-name" data-workspace-id="${esc(key)}" aria-pressed="${selected}" title="${esc(t('projects.selectWorkspace', { name: workspace.name }))}">${esc(workspace.name)}</button>${meta}</td>
+      <td><button type="button" class="project-ws-name" data-workspace-id="${esc(key)}" aria-pressed="${selected}" title="${esc(workspace.name)}" aria-label="${esc(t('projects.selectWorkspace', { name: workspace.name }))}">${esc(workspace.name)}</button>${meta}</td>
       <td class="muted">${esc(t(workspace.kind === 'folder' ? 'projects.folder' : 'projects.worktree'))}</td>
-      <td class="project-ws-tokens"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span>${esc(compact(workspace.total))}</span></td>
+      <td class="project-ws-tokens"><span class="project-ws-tokens-inner"><span class="project-ws-bar"><i style="width:${barWidth(workspace.total, workspaces)}%"></i></span><span class="project-ws-tokens-val">${esc(compact(workspace.total))}</span></span></td>
       <td>${esc(cost)}</td>
       <td>${esc(workspace.sessions.toLocaleString(getLocale()))}</td>
       <td class="muted">${esc(workspace.lastAt ? shortDate(workspace.lastAt) : '—')}</td>
