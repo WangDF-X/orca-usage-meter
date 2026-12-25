@@ -1345,7 +1345,17 @@ input:focus-visible, select:focus-visible, .table-wrap:focus-visible { outline: 
 .warn { color: var(--s4); font-size: 12px; }
 #prices-empty { padding: 0 12px 12px; }
 #prices-empty[hidden] { display: none; }
-.footnote { font-size: 11px; text-align: center; padding: 0 4px 4px; line-height: 1.5; }
+.footnote { font-size: 11px; text-align: center; padding: 0 4px 4px; line-height: 1.5; display: grid; gap: 4px; justify-items: center; }
+.footnote-text { margin: 0; }
+.footnote-links { margin: 0; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
+.footnote-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; font-size: 11px; font-weight: 540; color: var(--muted-fg); text-decoration: none; cursor: pointer; }
+.footnote-link svg { flex: none; opacity: .88; }
+.footnote-link:hover svg { opacity: 1; }
+.footnote-link:hover { color: var(--s1); text-decoration: underline; text-underline-offset: 2px; }
+.footnote-link-status { margin: 0; font-size: 10.5px; color: var(--muted-fg); overflow-wrap: anywhere; }
+.footnote-link-status[hidden] { display: none; }
+.error-feedback { margin: 4px 0 0; font-size: 11.5px; }
+.error-feedback[hidden] { display: none; }
 
 /* Tooltip */
 .tip { position: fixed; z-index: 10; pointer-events: none; background: var(--orca-popover, var(--card)); color: var(--orca-popover-foreground, var(--fg)); border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 9px; padding: 7px 9px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .26); min-width: 124px; overflow-wrap: anywhere; }
@@ -1409,6 +1419,7 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
 .setting-card textarea:focus, .setting-card select:focus { background: var(--muted); }
 .setting-card textarea:focus-visible, .setting-card select:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
 #settings-dlg .settings-tip { z-index: 20; max-width: min(280px, calc(100vw - 24px)); font-size: 11.5px; line-height: 1.45; }
+.settings-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; color: var(--muted-fg); }
 #settings-dlg footer .small { margin-right: auto; }
 
 .dlg-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 60px; }

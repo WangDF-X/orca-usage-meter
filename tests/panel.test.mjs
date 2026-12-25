@@ -1235,6 +1235,103 @@ test('long workspace names truncate with an ellipsis and expose the full name on
   assert.match(built, /\.project-ws-tokens-val\s*\{[^}]*min-width:\s*7ch;[^}]*text-align:\s*right;/)
 })
 
+test('footnote and settings expose allowlisted GitHub and issue links via shell.openExternal with fallback', async () => {
+  const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /href="https?:/, 'panel uses shell.openExternal instead of direct external anchors')
+  assert.doesNotMatch(html, /window\.open\(/, 'panel never calls window.open')
+  assert.match(html, /Local &amp; configured SSH records only; no usage data is uploaded\./)
+  assert.match(html, /仅读取本地与已配置的 SSH 记录，不上传任何用量数据/)
+  assert.match(html, /class="settings-links"[\s\S]*data-open-url="https:\/\/github\.com\/WangDF-X\/orca-usage-meter"[\s\S]*data-open-url="https:\/\/github\.com\/WangDF-X\/orca-usage-meter\/issues\/new"/)
+
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
+  const { els, document } = fakeDom()
+  const hostCalls = []
+  const copied = []
+  let openMode = 'ok'
+  const orca = {
+    plugin: { request: async () => null, on() {} },
+    on() {},
+    host: {
+      call: async (method, params) => {
+        hostCalls.push([method, params])
+        if (openMode === 'cancel') return { opened: false }
+        if (openMode === 'throw') throw new Error('denied')
+        return { opened: true }
+      },
+    },
+  }
+  const docListeners = {}
+  const origAdd = document.addEventListener?.bind(document)
+  document.addEventListener = (name, fn) => {
+    docListeners[name] = fn
+    origAdd?.(name, fn)
+  }
+  const navigator = { clipboard: { writeText: async (text) => { copied.push(text) } } }
+  vm.runInContext(script, vm.createContext({ document, orca, navigator, window: {}, console, Date, Intl, JSON, Math, setTimeout, clearTimeout }))
+  const clickUrl = (url) => docListeners.click({ target: { closest: (sel) => sel.includes('data-open-url') ? { dataset: { openUrl: url } } : null } })
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+  document.getElementById('external-link-status').hidden = true
+
+  // Non-allowlisted URL is ignored completely.
+  clickUrl('https://evil.example/phish')
+  await settle()
+  assert.deepEqual(JSON.parse(JSON.stringify(hostCalls)), [])
+
+  // Allowlisted URL delegates to shell.openExternal.
+  const repoUrl = 'https://github.com/WangDF-X/orca-usage-meter'
+  clickUrl(repoUrl)
+  await settle()
+  assert.deepEqual(JSON.parse(JSON.stringify(hostCalls)), [['shell.openExternal', { url: repoUrl }]])
+  assert.equal(els.get('external-link-status').hidden, true)
+
+  // Cancelling consent does not nag or copy.
+  openMode = 'cancel'
+  clickUrl(repoUrl)
+  await settle()
+  assert.deepEqual(copied, [])
+  assert.equal(els.get('external-link-status').hidden, true)
+
+  // Rejection falls back to copying the URL and showing a status message.
+  openMode = 'throw'
+  const issueUrl = 'https://github.com/WangDF-X/orca-usage-meter/issues/new'
+  clickUrl(issueUrl)
+  await settle()
+  assert.deepEqual(copied, [issueUrl])
+  assert.equal(els.get('external-link-status').hidden, false)
+  assert.match(els.get('external-link-status').textContent, /issues\/new/)
+})
+
+test('error states reveal a contextual report-issue button and hide it on success', async () => {
+  let failPicker = false
+  const { get, click, settle } = await mountPanel(
+    async () => { throw new Error('global boom') },
+    undefined,
+    async ({ query }) => {
+      if (query === undefined) throw new Error('session boom')
+      if (failPicker) throw new Error('picker boom')
+      return { workspace: { name: 'main', project: 'app', hostLabel: null, remote: false, remoteAuthorized: false }, choices: [], previousOffset: null, nextOffset: null }
+    },
+    'saved-key',
+    undefined,
+    async () => { throw new Error('projects boom') },
+  )
+  await settle()
+  assert.equal(get('session-error-action').hidden, false)
+  click('dashboard-mode', { dashboardMode: 'projects' })
+  await settle()
+  assert.equal(get('projects-error-action').hidden, false)
+  click('dashboard-mode', { dashboardMode: 'global' })
+  await settle()
+  assert.equal(get('global-error-action').hidden, false)
+  get('session-choose').listeners.click()
+  await settle()
+  assert.equal(get('session-picker-error-action').hidden, true)
+  failPicker = true
+  get('session-choose').listeners.click()
+  await settle()
+  assert.equal(get('session-picker-error-action').hidden, false)
+})
+
 
 test('the project page shows an hourly token distribution for a one-day range', async () => {
   const hourly = new Array(24).fill(0);

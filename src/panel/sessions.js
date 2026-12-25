@@ -87,6 +87,8 @@ function renderSessionUsage() {
   }
   $('session-status').hidden = loading || (Boolean(summary) && !error)
   $('session-status').textContent = t(error ? 'session.error' : !key ? 'session.hint' : busy ? 'session.loading' : 'session.unavailable')
+  const sessionErrAction = $('session-error-action')
+  if (sessionErrAction) sessionErrAction.hidden = loading || !error
   const el = $('session-summary')
   el.hidden = !summary
   $('session-kpis').hidden = !summary
@@ -261,6 +263,8 @@ function renderSessionPicker() {
   const msg = searchError ? 'session.error' : searching ? 'session.loading' : !workspace ? 'session.workspaceUnavailable' : !choices.length ? (query ? 'session.noMatches' : 'session.workspaceEmpty') : ''
   $('session-picker-status').hidden = !msg
   $('session-picker-status').textContent = msg ? t(msg) : ''
+  const pickerErrAction = $('session-picker-error-action')
+  if (pickerErrAction) pickerErrAction.hidden = !searchError
   const showRemoteHint = !searching && workspace?.remote && !workspace.remoteAuthorized
   $('session-remote-hint').hidden = !showRemoteHint
   $('session-remote-hint').textContent = showRemoteHint ? t('remote.workspaceHint') : ''

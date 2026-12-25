@@ -39,6 +39,7 @@
       <p id="session-context" class="session-context" hidden></p>
     </header>
     <p id="session-status" class="muted" role="status" data-i18n="session.hint">Choose a session to see its cumulative usage.</p>
+    <p id="session-error-action" class="error-feedback" hidden><button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter/issues/new"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".8" fill="currentColor" stroke="none"/></svg><span data-i18n="links.reportError">Report this issue</span></button></p>
     <div id="session-loading" class="session-loading" role="status" aria-live="polite" hidden>
       <span class="session-loading-spinner" aria-hidden="true"></span>
       <span id="session-loading-text" class="session-loading-text"></span>
@@ -119,6 +120,7 @@
       </div>
     </div>
     <p id="status" class="status" role="status" hidden></p>
+    <p id="global-error-action" class="error-feedback" hidden><button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter/issues/new"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".8" fill="currentColor" stroke="none"/></svg><span data-i18n="links.reportError">Report this issue</span></button></p>
     <p id="notice" class="notice" role="status" hidden></p>
     <p id="remote-hint" class="notice remote-hint" role="status" hidden></p>
     <p id="note" class="notice note" hidden></p>
@@ -213,6 +215,7 @@
 
   <div id="projects-panel" class="dashboard-pane card projects-card" hidden>
     <p id="projects-status" class="status" role="status" hidden></p>
+    <p id="projects-error-action" class="error-feedback" hidden><button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter/issues/new"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".8" fill="currentColor" stroke="none"/></svg><span data-i18n="links.reportError">Report this issue</span></button></p>
     <div id="projects-skeleton" class="skeleton" aria-hidden="true">
       <i class="sk-kpis"></i>
       <i class="sk-card tall"></i>
@@ -274,7 +277,15 @@
     </div>
   </div>
 
-  <p class="footnote muted" data-i18n="footnote.usage">Read from Claude Code and Codex transcripts, local OpenCode and Antigravity CLI databases, and the folders and SSH hosts in Settings. Account histories are combined. No usage data is sent anywhere. Cost is an estimate at list API prices.</p>
+  <footer class="footnote muted">
+    <p class="footnote-text" data-i18n="footnote.usage">Local &amp; configured SSH records only; no usage data is uploaded. Costs are API list-price estimates.</p>
+    <p class="footnote-links">
+      <button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span data-i18n="links.star">Find it useful? Star on GitHub</span></button>
+      <span aria-hidden="true">·</span>
+      <button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter/issues/new"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".8" fill="currentColor" stroke="none"/></svg><span data-i18n="links.feedback">Report issue</span></button>
+    </p>
+    <p id="external-link-status" class="footnote-link-status" role="status" hidden></p>
+  </footer>
 
   <dialog id="session-picker" aria-labelledby="session-picker-title">
     <header>
@@ -285,6 +296,7 @@
     <input type="search" id="session-search" class="session-search" maxlength="300" autocomplete="off" autofocus placeholder="Search sessions in this workspace" data-i18n-placeholder="session.search">
     <nav id="session-path" class="session-path" aria-label="Current workspace" data-i18n-aria-label="session.pathLabel"></nav>
     <p id="session-picker-status" class="muted" role="status"></p>
+    <p id="session-picker-error-action" class="error-feedback" hidden><button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter/issues/new"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".8" fill="currentColor" stroke="none"/></svg><span data-i18n="links.reportError">Report this issue</span></button></p>
     <p id="session-remote-hint" class="session-remote-hint" role="status" hidden></p>
     <div id="session-results" class="session-results"></div>
     <footer>
@@ -368,6 +380,11 @@
           <option value="all">全部 · All</option>
         </select>
       </section>
+    </div>
+    <div class="settings-links">
+      <button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg><span data-i18n="links.github">GitHub</span></button>
+      <span aria-hidden="true">·</span>
+      <button type="button" class="link-btn footnote-link" data-open-url="https://github.com/WangDF-X/orca-usage-meter/issues/new"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".8" fill="currentColor" stroke="none"/></svg><span data-i18n="links.feedback">Report issue</span></button>
     </div>
     <footer>
       <span id="settings-status" class="muted small" role="status"></span>

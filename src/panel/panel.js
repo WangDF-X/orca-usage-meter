@@ -20,6 +20,10 @@ const state = {
   projectsStale: true, projectsAgain: false, projectsRead: 0, reportKey: '', projectsKey: '',
 }
 const NOTE_KEY = 'usage-insights.prices-note.1.2.0'
+const EXTERNAL_URLS = new Set([
+  'https://github.com/WangDF-X/orca-usage-meter',
+  'https://github.com/WangDF-X/orca-usage-meter/issues/new',
+])
 const SETTINGS_KEYS = ['extraClaudeFolders', 'extraCodexFolders', 'sshHosts', 'disabledFolders', 'defaultRange']
 const SETTING_DEFAULTS = { extraClaudeFolders: '', extraCodexFolders: '', sshHosts: '', disabledFolders: '', defaultRange: '7d' }
 const RADIO_GROUPS = ['dashboard-mode', 'ranges', 'project-ranges', 'scope', 'providers', 'hosts', 'trend-mode', 'bd-mode']
@@ -139,6 +143,8 @@ function showStatus(text, isError = false) {
   el.textContent = text
   el.classList.toggle('error', isError)
   el.hidden = false
+  const action = $('global-error-action')
+  if (action) action.hidden = !isError
   if (isError || !state.report) $('content').hidden = true
 }
 
@@ -839,6 +845,8 @@ async function loadProjects(refresh = false) {
   const read = ++state.projectsRead
   updateBusy()
   $('projects-status').hidden = true
+  const errAction = $('projects-error-action')
+  if (errAction) errAction.hidden = true
   if (!state.projects) {
     $('projects-skeleton').hidden = false
     $('projects-body').hidden = true
@@ -875,6 +883,8 @@ function showProjectsStatus(text, isError = false) {
   el.textContent = text
   el.classList.toggle('error', isError)
   el.hidden = false
+  const action = $('projects-error-action')
+  if (action) action.hidden = !isError
   if (isError) $('projects-body').hidden = true
 }
 
@@ -908,11 +918,15 @@ function renderProjects() {
     $('projects-status').hidden = false
     $('projects-status').textContent = t(blocked.key, blocked.values)
     $('projects-status').classList.remove('error')
+    const projErrAction = $('projects-error-action')
+    if (projErrAction) projErrAction.hidden = true
     $('projects-body').hidden = true
     return
   }
   const noProjects = r.projects.length === 0
   $('projects-status').hidden = !noProjects
+  const projErrAction = $('projects-error-action')
+  if (projErrAction) projErrAction.hidden = true
   if (noProjects) {
     $('projects-status').textContent = t('projects.none')
     $('projects-status').classList.remove('error')
@@ -1810,6 +1824,52 @@ function onSettingChanged(change) {
   refreshAfterSettingChange()
 }
 
+let linkStatusTimer = 0
+function showExternalLinkStatus(message, inSettings = false) {
+  if (inSettings) {
+    const status = $('settings-status')
+    if (status) status.textContent = message
+    return
+  }
+  const el = $('external-link-status')
+  if (!el) return
+  el.textContent = message
+  el.hidden = false
+  clearTimeout(linkStatusTimer)
+  linkStatusTimer = setTimeout(() => { el.hidden = true }, 6000)
+}
+
+async function openExternalUrl(url, inSettings = false) {
+  if (!EXTERNAL_URLS.has(url)) return
+  try {
+    if (typeof host?.host?.call === 'function') {
+      const result = await host.host.call('shell.openExternal', { url })
+      if (result?.opened !== false) return
+      return
+    }
+  } catch {
+    // Fall back below when the host API is unavailable or denied.
+  }
+  try {
+    if (typeof globalThis.navigator?.clipboard?.writeText === 'function') {
+      await globalThis.navigator.clipboard.writeText(url)
+      showExternalLinkStatus(t('links.copied', { url }), inSettings)
+      return
+    }
+  } catch {}
+  showExternalLinkStatus(t('links.openFailed', { url }), inSettings)
+}
+
+function bindExternalLinks() {
+  document.addEventListener('click', (e) => {
+    const button = e.target.closest?.('button[data-open-url]')
+    if (!button) return
+    const url = button.dataset?.openUrl
+    if (!url) return
+    openExternalUrl(url, Boolean($('settings-dlg')?.open))
+  })
+}
+
 if (typeof document !== 'undefined' && document.getElementById('app')) {
   applyI18n()
   host?.settings?.onDidChange?.(onSettingChanged)
@@ -1817,6 +1877,7 @@ if (typeof document !== 'undefined' && document.getElementById('app')) {
   bindSessions()
   bindPricesAndNotes()
   bindSettings()
+  bindExternalLinks()
   bindTooltip()
   loadSessions()
   updateBusy()
