@@ -116,6 +116,8 @@ test('activate, poll and usage.report never call the network', async (t) => {
     USERPROFILE: base,
     XDG_CACHE_HOME: path.join(base, 'cache'),
     LOCALAPPDATA: path.join(base, 'local'),
+    APPDATA: path.join(base, 'roaming'),
+    ORCA_USER_DATA_PATH: path.join(base, 'orca'),
     XDG_CONFIG_HOME: path.join(base, 'config'),
     CLAUDE_CONFIG_DIR: path.join(base, 'claude'),
     CODEX_HOME: path.join(base, 'codex'),

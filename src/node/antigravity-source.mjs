@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { catalogContextWindow, resolveModelContextWindow } from '../core/model-context.mjs';
 import { createContextTimeline } from '../core/session-context.mjs';
 import { RecordTable } from '../core/table.mjs';
-import { homeDir, isTurnedOff, orcaUserDataDir, pathFor } from './paths.mjs';
+import { homeDir, isTurnedOff, orcaUserDataDir, pathFor, pathIdentity } from './paths.mjs';
 import { sqliteFileKey } from './sqlite-files.mjs';
 
 const DB_NAME = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.db$/i;
@@ -13,7 +13,9 @@ const MAX_TIME = Date.UTC(2100, 0, 1);
 export function createAntigravitySource({ platform, env, home, fs, names }) {
   const p = pathFor(platform);
   const base = homeDir({ platform, env, home });
-  const root = p.join(orcaUserDataDir({ platform, env, home }), 'agy-sessions');
+  const userData = orcaUserDataDir({ platform, env, home });
+  const root = p.join(userData, 'agy-sessions');
+  const scratchDir = p.join(userData, 'chat-scratch');
   const scanners = new Map();
   return { scan, reset: () => scanners.clear() };
 
@@ -23,8 +25,8 @@ export function createAntigravitySource({ platform, env, home, fs, names }) {
     let changed = false;
     const warnings = new Set();
     const off = isTurnedOff(root, options.disabled, platform);
-    // Orca isolates each managed session. Inspect only immediate, real directories.
-    if (platform === 'darwin' && !off) {
+    // Orca isolates each managed session on every OS. Inspect only immediate, real directories.
+    if (!off) {
       try {
         const entries = await fs.readdir(root, { withFileTypes: true });
         for (const item of entries) {
@@ -33,17 +35,17 @@ export function createAntigravitySource({ platform, env, home, fs, names }) {
           try {
             if ((await fs.lstat(dir)).isDirectory()) dirs.add(dir);
           } catch (err) {
-            if (err.code !== 'ENOENT') warnings.add('Cannot inspect some Orca sessions');
+            if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') warnings.add('Cannot inspect some Orca sessions');
           }
         }
       } catch (err) {
-        if (err.code !== 'ENOENT') warnings.add('Cannot list Orca sessions');
+        if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') warnings.add('Cannot list Orca sessions');
       }
     }
     for (const dir of scanners.keys()) if (!dirs.has(dir)) changed = scanners.delete(dir) || changed;
     let files = 0, records = 0, latestRecordAt = null;
     for (const dir of dirs) {
-      if (!scanners.has(dir)) scanners.set(dir, directoryScanner(dir, p, platform, fs, names));
+      if (!scanners.has(dir)) scanners.set(dir, directoryScanner(dir, p, platform, fs, names, scratchDir));
       const result = await scanners.get(dir).scan(options);
       sources.push(...result.sources);
       changed ||= result.changed;
@@ -70,7 +72,7 @@ export function createAntigravitySource({ platform, env, home, fs, names }) {
   }
 }
 
-function directoryScanner(dir, p, platform, fs, names) {
+function directoryScanner(dir, p, platform, fs, names, scratchDir) {
   const cached = new Map();
 
   return { scan, reset: () => cached.clear() };
@@ -123,7 +125,7 @@ function directoryScanner(dir, p, platform, fs, names) {
           continue;
         }
         if (!entry || entry.key !== key) {
-          entry = { key, ...readConversation(DatabaseSync, path, names, platform, stats.mtimeMs, file.slice(0, -3).toLowerCase()) };
+          entry = { key, ...readConversation(DatabaseSync, path, names, platform, stats.mtimeMs, file.slice(0, -3).toLowerCase(), scratchDir) };
           cached.set(file, entry);
           changed = true;
         }
@@ -155,10 +157,10 @@ function directoryScanner(dir, p, platform, fs, names) {
 
 // Pure decoder for one conversation's raw metadata blobs. Local SQLite reads and the SSH reader
 // both feed the same serialized (base64 in transit) blob fields here.
-export function readConversationBlobs({ metadata, gens = [], steps = [], mtime = NaN }, { names, platform, host = 'local', sessionId }) {
-  const meta = fields(metadata);
+export function readConversationBlobs({ metadata, gens = [], steps = [], mtime = NaN }, { names, platform, host = 'local', sessionId, scratchDir }) {
+  const meta = fields(metadata, 1);
   const createdAt = timestamp(meta?.get(2));
-  const cwd = folderPath(text(fields(meta?.get(1))?.get(1)), platform);
+  const cwd = conversationCwd(meta?.get(1), platform, scratchDir);
   const project = pathFor(platform).basename(cwd);
   const generations = [];
   let skipped = 0;
@@ -232,7 +234,7 @@ export function readConversationBlobs({ metadata, gens = [], steps = [], mtime =
   return { table, performance, skipped, approximate, latestAt };
 }
 
-function readConversation(DatabaseSync, path, names, platform, mtime, sessionId) {
+function readConversation(DatabaseSync, path, names, platform, mtime, sessionId, scratchDir) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout = 200; PRAGMA trusted_schema = OFF');
@@ -245,7 +247,7 @@ function readConversation(DatabaseSync, path, names, platform, mtime, sessionId)
     const steps = tables.has('steps')
       ? db.prepare('SELECT metadata FROM steps WHERE length(metadata) <= ? ORDER BY idx').all(BLOB_LIMIT).map((row) => row.metadata)
       : [];
-    return readConversationBlobs({ metadata, gens, steps, mtime }, { names, platform, host: 'local', sessionId });
+    return readConversationBlobs({ metadata, gens, steps, mtime }, { names, platform, host: 'local', sessionId, scratchDir });
   } finally {
     db.close();
   }
@@ -457,6 +459,34 @@ function validTime(at) {
 
 function folderPath(uri, platform) {
   try { return fileURLToPath(uri, { windows: platform === 'win32' }); } catch { return ''; }
+}
+
+// Orca chat sessions attach both the project workspace and an ephemeral chat-scratch folder as
+// repeated field 1 entries. Prefer the first non-scratch workspace so session and project views
+// attribute the conversation to the real repository; fall back to scratch only if nothing else exists.
+function conversationCwd(workspaces, platform, scratchDir) {
+  let fallback = '';
+  for (const entry of Array.isArray(workspaces) ? workspaces : []) {
+    const cwd = folderPath(text(fields(entry)?.get(1)), platform);
+    if (!cwd) continue;
+    if (!isChatScratchPath(cwd, scratchDir, platform)) return cwd;
+    if (!fallback) fallback = cwd;
+  }
+  return fallback;
+}
+
+function isChatScratchPath(cwd, scratchDir, platform) {
+  if (scratchDir) {
+    const p = pathFor(platform);
+    const id = (value) => pathIdentity(value, platform);
+    const prefix = id(scratchDir.endsWith(p.sep) ? scratchDir : scratchDir + p.sep);
+    if (id(cwd).startsWith(prefix)) return true;
+  }
+  const parts = cwd.split(/[\\/]+/).filter(Boolean).map((part) => part.toLowerCase());
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (parts[i] === 'orca' && parts[i + 1] === 'chat-scratch') return true;
+  }
+  return false;
 }
 
 function modelIdOf(model) {

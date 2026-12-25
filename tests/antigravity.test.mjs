@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createScanner } from '../src/node/scan.mjs';
+import { readConversationBlobs } from '../src/node/antigravity-source.mjs';
+import { NameDict } from '../src/core/table.mjs';
 import { buildCatalog } from '../src/core/catalog.mjs';
 import { buildReport } from '../src/core/report.mjs';
 import { createSessionIndex, sessionKey } from '../src/core/sessions.mjs';
@@ -280,4 +282,186 @@ test('macOS honors ORCA_USER_DATA_PATH when discovering Orca Antigravity session
   assert.equal(managed?.state, 'ok');
   assert.equal(managed.records, 1);
   assert.equal(result.records.length, 1);
+});
+
+test('Windows and Linux discover isolated Orca conversations, deduplicate copies and handle edge errors',
+  { skip: !sqlite }, async (t) => {
+    const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
+    const gen = wire([1, wire([4, usage], [19, 'gemini'], [9, wire([4, wire([1, 1800000000])])])]);
+    for (const { platform, envFor, rootFor } of [
+      ...(process.platform === 'win32' ? [{
+        platform: 'win32',
+        envFor: (home) => ({ USERPROFILE: home, APPDATA: path.win32.join(home, 'AppData', 'Roaming') }),
+        rootFor: (home) => path.win32.join(home, 'AppData', 'Roaming', 'orca', 'agy-sessions'),
+      }] : []),
+      {
+        platform: 'linux',
+        envFor: (home) => ({ HOME: home, XDG_CONFIG_HOME: path.posix.join(home, '.config') }),
+        rootFor: (home) => path.posix.join(home, '.config', 'orca', 'agy-sessions'),
+      },
+    ]) {
+      const { home, file, db } = await conversation(t);
+      db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, gen);
+      const p = platform === 'win32' ? path.win32 : path.posix;
+      const root = rootFor(home);
+      const dir = p.join(root, 'managed', 'conversations');
+      await fs.mkdir(dir, { recursive: true });
+      const managedFile = p.join(dir, '00000000-0000-4000-8000-000000000001.db');
+      await fs.copyFile(file, p.join(dir, path.basename(file)));
+      await fs.copyFile(file, managedFile);
+      const child = new sqlite.DatabaseSync(managedFile);
+      try {
+        const extra = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'orca-only']);
+        child.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(2, wire([1, wire([4, extra], [19, 'gemini'], [9, wire([4, wire([1, 1800000001])])])]));
+      } finally {
+        child.close();
+      }
+      // Non-directory entry under root and a file named "conversations" must not break scanning.
+      await fs.writeFile(p.join(root, 'stray-file'), '');
+      await fs.mkdir(p.join(root, 'not-a-dir'), { recursive: true });
+      await fs.writeFile(p.join(root, 'not-a-dir', 'conversations'), '');
+
+      const scanner = createScanner({ home, env: envFor(home), platform, threads: 0 });
+      const first = await scanner.scan({ force: true });
+      const managed = first.folders.find((f) => f.path === root);
+      assert.equal(managed?.state, 'ok', `${platform}: unexpected state ${managed?.state} (${managed?.message})`);
+      assert.equal(managed.files, 2, platform);
+      assert.equal(first.records.length, 2, `${platform}: shared response deduplicates while Orca-only response is counted`);
+
+      scanner.setExtraRoots({ disabled: [root] });
+      const off = await scanner.scan({ force: true });
+      assert.equal(off.folders.find((f) => f.path === root)?.state, 'off', platform);
+      assert.equal(off.records.length, 1, platform);
+
+      // Permission error on one session dir must not drop valid sibling sessions or throw.
+      const sessionFs = {
+        ...fs,
+        async readdir(folder, options) {
+          const entries = await fs.readdir(folder, options);
+          if (folder === root) entries.unshift({ name: 'blocked', isDirectory: () => true });
+          return entries;
+        },
+        async lstat(folder) {
+          if (folder === p.join(root, 'blocked', 'conversations')) {
+            throw Object.assign(new Error('Operation not permitted'), { code: 'EPERM' });
+          }
+          if (folder === p.join(root, 'not-a-dir', 'conversations')) {
+            throw Object.assign(new Error('Not a directory'), { code: 'ENOTDIR' });
+          }
+          return fs.lstat(folder);
+        },
+      };
+      const tolerant = createScanner({ home, env: envFor(home), platform, fs: sessionFs, threads: 0 });
+      tolerant.setExtraRoots({ disabled: [p.join(home, '.gemini', 'antigravity-cli', 'conversations')] });
+      const partial = await tolerant.scan({ force: true });
+      const partialManaged = partial.folders.find((f) => f.path === root);
+      assert.equal(partialManaged?.state, 'warning', platform);
+      assert.equal(partialManaged.records, 3, platform);
+      assert.equal(partial.records.length, 2, platform);
+      assert.match(partialManaged.message, /Cannot inspect some Orca sessions/);
+    }
+  });
+
+test('Orca agy-sessions ignores a missing or non-directory root without warnings', { skip: !sqlite }, async (t) => {
+  const { home, db } = await conversation(t);
+  const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'], [9, wire([4, wire([1, 1800000000])])])]));
+  const userData = path.join(home, 'orca-file-root');
+  await fs.mkdir(userData, { recursive: true });
+  const root = path.join(userData, 'agy-sessions');
+  await fs.writeFile(root, 'not a dir');
+  const scanner = createScanner({ home, env: { ORCA_USER_DATA_PATH: userData }, threads: 0 });
+  const result = await scanner.scan({ force: true });
+  assert.equal(result.folders.find((f) => f.path === root), undefined);
+  assert.equal(result.records.length, 1);
+});
+
+test('Orca agy-sessions reports a warning when listing the root itself fails', { skip: !sqlite }, async (t) => {
+  const { home, db } = await conversation(t);
+  const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'], [9, wire([4, wire([1, 1800000000])])])]));
+  const userData = path.join(home, 'orca-unreadable');
+  const root = path.join(userData, 'agy-sessions');
+  const sessionFs = {
+    ...fs,
+    async readdir(folder, options) {
+      if (folder === root) throw Object.assign(new Error('Access denied'), { code: 'EACCES' });
+      return fs.readdir(folder, options);
+    },
+  };
+  const scanner = createScanner({ home, env: { ORCA_USER_DATA_PATH: userData }, fs: sessionFs, threads: 0 });
+  const result = await scanner.scan({ force: true });
+  const managed = result.folders.find((f) => f.path === root);
+  assert.equal(managed?.state, 'warning');
+  assert.match(managed.message, /Cannot list Orca sessions/);
+  assert.equal(result.records.length, 1);
+});
+
+test('Antigravity attributes multi-workspace Orca chat sessions to the project workspace instead of chat-scratch', { skip: !sqlite }, async (t) => {
+  const { home, file, db } = await conversation(t);
+  const customUserData = path.join(home, 'custom-data');
+  const projectDir = path.join(home, 'repo', 'orca-usage-meter');
+  const customScratchPath = path.join(customUserData, 'chat-scratch', 'session-2');
+  const projectUri = pathToFileURL(projectDir).href;
+  const customScratchUri = pathToFileURL(customScratchPath).href;
+  const defaultScratchUri = 'file:///C:/Users/me/AppData/Roaming/orca/chat-scratch/session-1';
+  const defaultScratchPath = process.platform === 'win32'
+    ? 'C:\\Users\\me\\AppData\\Roaming\\orca\\chat-scratch\\session-1'
+    : '/home/me/.config/orca/chat-scratch/session-1';
+  const defaultScratchCaseUri = process.platform === 'win32'
+    ? defaultScratchUri
+    : 'file:///home/me/.config/orca/chat-scratch/session-1';
+  const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'r1']);
+  const gen = wire([1, wire([4, usage], [19, 'gemini'], [9, wire([4, wire([1, 1800000000])])])]);
+  const writeMeta = (targetDb, ...uris) => {
+    targetDb.prepare('DELETE FROM trajectory_metadata_blob').run();
+    const meta = wire(...uris.map((uri) => [1, wire([1, uri])]), [2, wire([1, 1800000000])]);
+    targetDb.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('main', meta);
+  };
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, gen);
+
+  const root = path.join(customUserData, 'agy-sessions');
+  const dir = path.join(root, 'chat', 'conversations');
+  await fs.mkdir(dir, { recursive: true });
+  const cases = [
+    ['00000000-0000-4000-8000-000000000011.db', [projectUri, defaultScratchCaseUri], projectDir, 'orca-usage-meter'],
+    ['00000000-0000-4000-8000-000000000012.db', [defaultScratchCaseUri, projectUri], projectDir, 'orca-usage-meter'],
+    ['00000000-0000-4000-8000-000000000013.db', [customScratchUri, projectUri], projectDir, 'orca-usage-meter'],
+    ['00000000-0000-4000-8000-000000000014.db', [defaultScratchCaseUri], defaultScratchPath, 'session-1'],
+  ];
+  for (const [name, uris] of cases) {
+    const dest = path.join(dir, name);
+    await fs.copyFile(file, dest);
+    const copy = new sqlite.DatabaseSync(dest);
+    try {
+      copy.prepare('DELETE FROM gen_metadata').run();
+      const rowUsage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, name]);
+      copy.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, rowUsage], [19, 'gemini'], [9, wire([4, wire([1, 1800000000])])])]));
+      writeMeta(copy, ...uris);
+    } finally {
+      copy.close();
+    }
+  }
+  const scanner = createScanner({ home, env: { ORCA_USER_DATA_PATH: customUserData }, threads: 0 });
+  scanner.setExtraRoots({ disabled: [path.join(home, '.gemini', 'antigravity-cli', 'conversations')] });
+  const result = await scanner.scan({ force: true });
+  for (const [name, , expectedCwd, expectedProject] of cases) {
+    const sessionId = name.slice(0, -3);
+    const row = result.records.toRecords().find((r) => r.sessionId === sessionId);
+    assert.ok(row, `missing record for ${sessionId}`);
+    assert.equal(row.cwd, expectedCwd, sessionId);
+    assert.equal(row.project, expectedProject, sessionId);
+  }
+
+  // Also verify pure URI parsing across win32 and linux regardless of host OS.
+  for (const [targetPlatform, uris, expectedCwd] of [
+    ['win32', ['file:///E:/OpenContributor/orca-usage-meter', defaultScratchUri], 'E:\\OpenContributor\\orca-usage-meter'],
+    ['linux', ['file:///home/me/.config/orca/chat-scratch/session-1', 'file:///home/me/app'], '/home/me/app'],
+  ]) {
+    const metadata = wire(...uris.map((uri) => [1, wire([1, uri])]), [2, wire([1, 1800000000])]);
+    const parsed = readConversationBlobs({ metadata, gens: [{ idx: 1, data: gen }] }, {
+      names: new NameDict(), platform: targetPlatform, host: 'local', sessionId: 's',
+    });
+    assert.equal(parsed.table.recordAt(0).cwd, expectedCwd, targetPlatform);
+  }
 });
