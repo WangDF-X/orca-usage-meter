@@ -1,5 +1,23 @@
 # Changelog / 更新日志
 
+## 1.1.2 — 2026-12-26
+
+### English
+
+- **Workspace-scoped session picker.** Opening the session picker now shows only sessions recorded in the focused Orca workspace, with search scoped to the same workspace, open sessions listed first, and automatic reload (resetting pagination and clearing stale breadcrumbs on failure) when focus changes. Also fixed out-of-order empty `cwd` rows hiding an older non-empty working directory.
+- **Cross-platform Orca Antigravity session discovery & attribution.** Scans Orca-managed isolated `agy-sessions` on macOS, Windows and Linux using the shared `orcaUserDataDir()` helper (honoring `ORCA_USER_DATA_PATH`). Tolerates unreadable or non-directory session folders (`ENOENT` / `ENOTDIR` skipped silently; permission errors warned without stopping sibling scans). Reads repeated protobuf workspace entries so multi-workspace Orca chat sessions attribute to the real project repository instead of `chat-scratch`.
+- **Antigravity shared-history deduplication.** Inherited responses across side questions count once globally while remaining visible in each session (PR #3), with a one-time SSH cache reparse via the `response-v2:` key prefix.
+- **Projects table layout.** Long workspace names truncate with an ellipsis and show the full name on hover (`title` and `aria-label`). Fixed vertical and horizontal alignment in the `Tokens` column so progress bars stay aligned across rows.
+- **Compact footnote & safe GitHub / Issue links.** Shortened the bilingual footer notice and added static, allowlisted GitHub Star and Issue feedback entries (with inline icons) in the footer, the Settings dialog, and error states. All external links open through Orca’s `shell.openExternal` Host API on direct user click with no data appended to URLs, silently respect cancelled consent, and fall back to copying the URL if unavailable.
+
+### 简体中文
+
+- **工作区级会话选择器。** 打开会话选择器现在直接限定在当前聚焦的 Orca 工作区，搜索范围同步限定在该工作区，已打开会话优先显示；切换工作区焦点时自动刷新并重置分页，请求失败时清空旧面包屑。同时修复了时间戳乱序时更新的空 `cwd` 记录遮蔽更早非空 `cwd` 的问题。
+- **跨平台 Orca 隔离 Antigravity 会话扫描与归属。** 统一复用 `orcaUserDataDir()`（支持 `ORCA_USER_DATA_PATH`）在 macOS、Windows 和 Linux 上扫描 Orca 托管的 `agy-sessions`；对单个会话目录的 `ENOENT` / `ENOTDIR` 静默跳过，权限错误记录警告且不中断其余目录扫描。解析 `trajectory_metadata_blob` 中重复的 workspace 字段，将多工作区 Orca 聊天会话正确归属到真实项目仓库而非 `chat-scratch`。
+- **Antigravity 侧边提问共享历史去重。** 继承自同一历史的响应在全局仅统计一次，同时在各自会话视图中保留（PR #3），并通过 `response-v2:` 前缀触发旧 SSH 缓存一次性重解析。
+- **项目页工作区列表排版修复。** 过长的工作区名改为单行省略号截断，悬停时显示完整名称（`title` 与 `aria-label`）；修复 `Tokens` 列的垂直居中与各行进度条左右对齐。
+- **精简页脚与合规 GitHub / Issue 反馈入口。** 精简中英文底部说明文案，在页脚、设置弹窗与报错状态新增带简洁图标的静态 GitHub Star 与 Issue 反馈入口。所有外部跳转仅在用户点击时通过 Orca 官方 `shell.openExternal` Host API 调用固定白名单 URL，不携带任何数据，用户取消授权时静默处理，不可用时降级为复制链接。
+
 ## 1.1.1 — 2026-12-18
 
 ### English

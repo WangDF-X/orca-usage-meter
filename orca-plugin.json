@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "usage-meter",
   "name": "Usage Meter",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "execution": "trusted-worker",
   "description": "Track tokens, context usage and estimated API costs for Claude Code, Codex, OpenCode and Antigravity CLI. Inspect a session or compare usage by day, project, workspace, model and machine. Reads local records and optional SSH sources.",
   "author": {
