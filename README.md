@@ -78,7 +78,7 @@ Choose a session to see its lifetime totals: tokens, estimated cost, cache hit r
 - **Performance:** average first-token time, end-to-end time, throughput and turn duration.
 - **Model ranking:** which models that session used and how much each contributed.
 
-The session picker groups sessions by machine, then project, then session, while search still looks across every machine and shows where each result lives. Sessions already open in your current workspace appear first, remote sessions load context and performance on demand with a short loading hint, and the panel remembers your last choice.
+The session picker opens on the focused Orca workspace and lists only sessions recorded in that workspace, with search scoped to the same workspace. Sessions already open in the workspace appear first, remote sessions load context and performance on demand with a short loading hint, and the panel remembers your last choice.
 
 ## Projects — follow the project you are working in
 
@@ -208,7 +208,7 @@ Usage Meter uses only Orca’s public plugin APIs, public Host API calls and the
 
 Things still waiting on official Orca APIs or deliberate follow-up work:
 
-- **Per-host remote authorization prompts.** `workspace.list` exposes a remote `hostId` such as `runtime:<environment>` or `ssh:<connection>`, but not the mapping to the `~/.ssh/config` alias used in **SSH hosts**. Enabling any SSH host therefore unlocks remote project rows in Projects. A focused remote project on another, unconfigured host can show Orca’s workspace metadata with no scanned usage; the project page adds a reminder when no SSH usage is found for it. Exact per-host authorization prompts need a public host-mapping API.
+- **Per-host remote authorization prompts.** `workspace.list` exposes a remote `hostId` such as `runtime:<environment>` or `ssh:<connection>`, but not the mapping to the `~/.ssh/config` alias used in **SSH hosts**. Enabling any SSH host therefore unlocks remote project rows in Projects. A focused remote project on another, unconfigured host can show Orca’s workspace metadata with no scanned usage; the project page adds a reminder when no SSH usage is found for it. The session picker matches remote workspace records by path among SSH-scanned hosts, so identical paths on different remote hosts cannot be distinguished. Exact per-host authorization prompts and host filtering need a public host-mapping API.
 - **Paired remote workspace discovery.** Projects uses only `workspace.list`. Paired-server workspaces that Orca does not list there cannot be discovered without reading Orca’s private state, which the plugin no longer does. This needs a public API for remote/paired workspaces.
 - **Remote usage and session details.** Orca has no public API for remote agent transcripts, SQLite usage databases, titles or session context yet. Until it does, remote reads run over the user’s own SSH login: key or ssh-agent only, Linux/macOS host, and Python 3 with `sqlite3` for OpenCode/Antigravity data and session details. Passwords are not supported.
 - **Settings typography.** Orca renders contributed setting titles and descriptions as plain single-line text without locale or styling hooks. The plugin panel provides a styled bilingual settings dialog (gear icon): Chinese titles are followed inline by smaller English titles, English descriptions sit on their own shaded line, and each setting has a tips button; the native Orca settings page keeps both languages in plain text.

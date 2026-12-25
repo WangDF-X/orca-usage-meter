@@ -1393,15 +1393,9 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
 .session-choice:focus-visible, .session-search:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
 .session-choice b { font-weight: 650; }
 .session-choice .session-context { margin-top: 4px; }
-.session-choice--group { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.session-group-copy { display: grid; gap: 4px; min-width: 0; }
-.session-choice--group .session-context { margin-top: 0; }
 .session-choice-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .session-choice-head .session-name { overflow-wrap: anywhere; }
 .session-open-pill { flex: none; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--s3) 16%, transparent); color: var(--s3); font-size: 10.5px; font-weight: 620; }
-.session-meta-pill { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 88%, transparent); color: var(--muted-fg); font-size: 10.5px; font-weight: 580; }
-.session-node-arrow { color: var(--muted-fg); font-size: 18px; line-height: 1; }
-.session-location { overflow-wrap: anywhere; }
 #session-picker footer .filter-btn[hidden] { display: none; }
 
 #settings-dlg { width: min(560px, calc(100vw - 24px)); }
@@ -1765,8 +1759,8 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
       <form method="dialog"><button class="icon-btn" aria-label="Close" data-i18n-aria-label="sync.close">✕</button></form>
     </header>
     <label for="session-search" class="sr-only" data-i18n="session.searchLabel">Search sessions</label>
-    <input type="search" id="session-search" class="session-search" maxlength="300" autocomplete="off" autofocus placeholder="Search sessions, projects or machines" data-i18n-placeholder="session.search">
-    <nav id="session-path" class="session-path" aria-label="Session location" data-i18n-aria-label="session.pathLabel"></nav>
+    <input type="search" id="session-search" class="session-search" maxlength="300" autocomplete="off" autofocus placeholder="Search sessions in this workspace" data-i18n-placeholder="session.search">
+    <nav id="session-path" class="session-path" aria-label="Current workspace" data-i18n-aria-label="session.pathLabel"></nav>
     <p id="session-picker-status" class="muted" role="status"></p>
     <p id="session-remote-hint" class="session-remote-hint" role="status" hidden></p>
     <div id="session-results" class="session-results"></div>
@@ -1987,23 +1981,17 @@ const MESSAGES = {
     'session.change': 'Change session',
     'session.hint': 'Choose a session to see its cumulative usage.',
     'session.searchLabel': 'Search sessions',
-    'session.search': 'Search sessions, projects or machines',
-    'session.pathLabel': 'Session location',
-    'session.machines': 'Machines',
-    'remote.setupShort': 'Remote machines are not listed yet. Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts and authorize with a key or ssh-agent.',
+    'session.search': 'Search sessions in this workspace',
+    'session.pathLabel': 'Current workspace',
+    'session.currentWorkspace': 'Current workspace',
+    'session.workspaceUnavailable': 'Could not determine the current Orca workspace.',
+    'session.workspaceEmpty': 'No sessions with recorded usage in this workspace.',
+    'remote.workspaceHint': 'This workspace is remote. Add its SSH host in Settings → Plugins → Usage Meter → SSH hosts and authorize with a key or ssh-agent.',
     'remote.setup': 'Remote usage is off. Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts to include remote sessions and usage. Key or ssh-agent login is required; passwords are not supported.',
     'remote.authHint': 'Remote data could not be read from {hosts}. Check the SSH key or ssh-agent authorization, then confirm the host in Settings → Plugins → Usage Meter → SSH hosts.',
-    'session.noProject': 'No project',
     'session.openNow': 'Open now',
-    'session.sessionCountOne': '1 session',
-    'session.sessionCountMany': '{count} sessions',
-    'session.projectCountOne': '1 project',
-    'session.projectCountMany': '{count} projects',
-    'session.openCountOne': '1 open now',
-    'session.openCountMany': '{count} open now',
     'session.loading': 'Loading session usage…',
     'session.loadingRemote': 'Loading session details from {host}…',
-    'session.empty': 'No sessions with recorded usage.',
     'session.noMatches': 'No sessions match your search.',
     'session.unavailable': 'No recorded usage for this selection in the enabled sources.',
     'session.error': 'Could not load session usage.',
@@ -2452,23 +2440,17 @@ const MESSAGES = {
     'session.change': '切换会话',
     'session.hint': '选择会话后，即可查看它的累计用量。',
     'session.searchLabel': '搜索会话',
-    'session.search': '搜索会话、项目或机器',
-    'session.pathLabel': '会话位置',
-    'session.machines': '机器',
-    'remote.setupShort': '还没有列出远程机器。请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加主机，并配置密钥或 ssh-agent 授权。',
+    'session.search': '搜索当前工作区的会话',
+    'session.pathLabel': '当前工作区',
+    'session.currentWorkspace': '当前工作区',
+    'session.workspaceUnavailable': '无法确定当前 Orca 工作区。',
+    'session.workspaceEmpty': '当前工作区没有已记录用量的会话。',
+    'remote.workspaceHint': '当前工作区位于远程主机。请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加对应主机，并配置密钥或 ssh-agent 授权。',
     'remote.setup': '尚未启用远程统计。请在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中添加远程主机，以纳入远程会话和用量。仅支持密钥或 ssh-agent 登录，不支持密码。',
     'remote.authHint': '无法读取远程主机 {hosts} 的数据。请检查 SSH 密钥或 ssh-agent 授权，并确认主机已列在「设置 → 插件 → Usage Meter → SSH hosts / SSH 主机」中。',
-    'session.noProject': '未归属项目',
     'session.openNow': '已打开',
-    'session.sessionCountOne': '1 个会话',
-    'session.sessionCountMany': '{count} 个会话',
-    'session.projectCountOne': '1 个项目',
-    'session.projectCountMany': '{count} 个项目',
-    'session.openCountOne': '1 个已打开',
-    'session.openCountMany': '{count} 个已打开',
     'session.loading': '正在读取会话用量…',
     'session.loadingRemote': '正在从 {host} 读取会话详情…',
-    'session.empty': '没有已记录用量的会话。',
     'session.noMatches': '没有符合搜索条件的会话。',
     'session.unavailable': '已启用的数据来源中没有这条会话的用量记录。',
     'session.error': '无法加载会话用量。',
@@ -4103,7 +4085,7 @@ function syncBody(result) {
 const SESSION_STORAGE_KEY = 'usage-insights.selected-session'
 const sessionPicker = {
   key: null, summary: null, pending: null, busy: false, error: false, stale: false, needsRender: false,
-  host: null, project: null, machines: [], projects: [], choices: [],
+  workspace: null, choices: [],
   offset: 0, previousOffset: null, nextOffset: null, searching: false, searchError: false, focusFirst: false,
 }
 let sessionRead = 0
@@ -4118,10 +4100,6 @@ function sessionName(session) {
 
 function sessionHostLabel(host) {
   return !host || host === 'local' ? t('host.thisMachine') : String(host).replace(/^ssh:/, '')
-}
-
-function sessionProjectLabel(project) {
-  return project || t('session.noProject')
 }
 
 function sessionKeyHost(key) {
@@ -4143,11 +4121,10 @@ function sessionAge(latestAt) {
   return t('ago.day', { n: Math.round(s / 86400) })
 }
 
-function sessionContext({ provider, project, host, latestAt }, { location = false, when = false, showProject = true } = {}) {
+function sessionContext({ provider, project, latestAt }, { when = false, showProject = true } = {}) {
   const agent = PROVIDER_LABELS[provider] || provider
   const parts = [`<span class="session-agent">${esc(agent)}</span>`]
-  if (location) parts.push(`<span class="muted session-location">${esc(sessionHostLabel(host))} › ${esc(sessionProjectLabel(project))}</span>`)
-  else if (project && showProject) parts.push(`<span class="muted">${esc(project)}</span>`)
+  if (project && showProject) parts.push(`<span class="muted">${esc(project)}</span>`)
   if (when) parts.push(`<span class="muted session-when">${esc(sessionAge(latestAt))}</span>`)
   return parts.join('')
 }
@@ -4334,49 +4311,40 @@ function activityBody(unit, width, buckets) {
 }
 
 function renderSessionPath() {
-  const { host, project } = sessionPicker
-  const sep = '<span class="session-crumb-sep" aria-hidden="true">›</span>'
-  const crumbs = []
-  if (host === null) {
-    crumbs.push(`<span class="session-crumb" aria-current="page">${esc(t('session.machines'))}</span>`)
-  } else {
-    crumbs.push(`<button type="button" class="session-crumb" data-session-crumb="machines">${esc(t('session.machines'))}</button>`)
-    crumbs.push(sep)
-    if (project === null) {
-      crumbs.push(`<span class="session-crumb" aria-current="page">${esc(sessionHostLabel(host))}</span>`)
-    } else {
-      crumbs.push(`<button type="button" class="session-crumb" data-session-crumb="projects">${esc(sessionHostLabel(host))}</button>`)
-      crumbs.push(sep)
-      crumbs.push(`<span class="session-crumb" aria-current="page">${esc(sessionProjectLabel(project))}</span>`)
-    }
+  const { workspace } = sessionPicker
+  if (!workspace) {
+    $('session-path').innerHTML = ''
+    return
   }
+  const sep = '<span class="session-crumb-sep" aria-hidden="true">›</span>'
+  const parts = [...new Set([workspace.hostLabel, workspace.project, workspace.name].filter(Boolean))]
+  const crumbs = [
+    `<span class="session-crumb">${esc(t('session.currentWorkspace'))}</span>`,
+    sep,
+    `<span class="session-crumb" aria-current="page">${esc(parts.join(' › '))}</span>`,
+  ]
   $('session-path').innerHTML = crumbs.join('')
 }
 
-function sessionChoiceHtml(choice, { selectedKey, location = false, when = false, showProject = true }) {
+function sessionChoiceHtml(choice, { selectedKey, when = false, showProject = true }) {
   const open = choice.open ? `<span class="session-open-pill">${esc(t('session.openNow'))}</span>` : ''
   return `<button type="button" class="session-choice" data-session-key="${esc(choice.key)}" aria-pressed="${choice.key === selectedKey}">
     <span class="session-choice-head"><b class="session-name">${esc(sessionName(choice))}</b>${open}</span>
-    <span class="session-context">${sessionContext(choice, { location, when, showProject })}</span>
+    <span class="session-context">${sessionContext(choice, { when, showProject })}</span>
   </button>`
-}
-
-function sessionCountText(count, one, many) {
-  return t(count === 1 ? one : many, { count: count.toLocaleString(getLocale()) })
 }
 
 function renderSessionPicker() {
   if (!$('session-picker').open) return
   const picker = sessionPicker
-  const { key, host, project, machines, projects, choices, previousOffset, nextOffset, searching, searchError } = picker
+  const { key, workspace, choices, previousOffset, nextOffset, searching, searchError } = picker
   const query = $('session-search').value.trim()
-  const count = query ? choices.length : host === null ? machines.length : project === null ? projects.length : choices.length
-  const msg = searchError ? 'session.error' : searching ? 'session.loading' : !count ? (query ? 'session.noMatches' : 'session.empty') : ''
+  const msg = searchError ? 'session.error' : searching ? 'session.loading' : !workspace ? 'session.workspaceUnavailable' : !choices.length ? (query ? 'session.noMatches' : 'session.workspaceEmpty') : ''
   $('session-picker-status').hidden = !msg
   $('session-picker-status').textContent = msg ? t(msg) : ''
-  const showRemoteHint = !searching && !query && host === null && !machines.some((machine) => machine.host && machine.host !== 'local')
+  const showRemoteHint = !searching && workspace?.remote && !workspace.remoteAuthorized
   $('session-remote-hint').hidden = !showRemoteHint
-  $('session-remote-hint').textContent = showRemoteHint ? t('remote.setupShort') : ''
+  $('session-remote-hint').textContent = showRemoteHint ? t('remote.workspaceHint') : ''
   $('session-clear').hidden = !key
   const paging = Boolean(query) && !searching
   $('session-prev').hidden = !(paging && previousOffset !== null)
@@ -4387,37 +4355,8 @@ function renderSessionPicker() {
   const results = $('session-results')
   const focused = document.activeElement?.dataset?.sessionKey
   let html = ''
-  if (!searching && count) {
-    if (query) {
-      html = choices.map((choice) => sessionChoiceHtml(choice, { selectedKey: key, location: true, when: true })).join('')
-    } else if (host === null) {
-      html = machines.map((machine) => `<button type="button" class="session-choice session-choice--group" data-session-drill="machine" data-session-host="${esc(machine.host)}">
-        <span class="session-group-copy">
-          <b class="session-name">${esc(sessionHostLabel(machine.host))}</b>
-          <span class="session-context">
-            <span class="session-meta-pill">${esc(sessionCountText(machine.sessions, 'session.sessionCountOne', 'session.sessionCountMany'))}</span>
-            <span class="muted">${esc(sessionCountText(machine.projects, 'session.projectCountOne', 'session.projectCountMany'))}</span>
-            ${machine.open ? `<span class="muted">${esc(sessionCountText(machine.open, 'session.openCountOne', 'session.openCountMany'))}</span>` : ''}
-            <span class="muted session-when">${esc(sessionAge(machine.latestAt))}</span>
-          </span>
-        </span>
-        <span class="session-node-arrow" aria-hidden="true">›</span>
-      </button>`).join('')
-    } else if (project === null) {
-      html = projects.map((group) => `<button type="button" class="session-choice session-choice--group" data-session-drill="project" data-session-project="${esc(group.project)}">
-        <span class="session-group-copy">
-          <b class="session-name">${esc(sessionProjectLabel(group.project))}</b>
-          <span class="session-context">
-            <span class="session-meta-pill">${esc(sessionCountText(group.sessions, 'session.sessionCountOne', 'session.sessionCountMany'))}</span>
-            ${group.open ? `<span class="muted">${esc(sessionCountText(group.open, 'session.openCountOne', 'session.openCountMany'))}</span>` : ''}
-            <span class="muted session-when">${esc(sessionAge(group.latestAt))}</span>
-          </span>
-        </span>
-        <span class="session-node-arrow" aria-hidden="true">›</span>
-      </button>`).join('')
-    } else {
-      html = choices.map((choice) => sessionChoiceHtml(choice, { selectedKey: key, when: true, showProject: false })).join('')
-    }
+  if (!searching && choices.length) {
+    html = choices.map((choice) => sessionChoiceHtml(choice, { selectedKey: key, when: true, showProject: false })).join('')
   }
   results.innerHTML = html
   if (picker.focusFirst) {
@@ -4472,40 +4411,19 @@ async function loadSessionChoices() {
   clearTimeout(sessionSearchTimer)
   const read = ++choiceRead
   const query = $('session-search').value.trim()
-  const { host, project } = sessionPicker
   sessionPicker.searching = true
   sessionPicker.searchError = false
   renderSessionPicker()
   try {
     const input = query
       ? { query: $('session-search').value, offset: sessionPicker.offset }
-      : host === null
-        ? { query: '', offset: 0 }
-        : project === null
-          ? { query: '', host }
-          : { query: '', host, project }
+      : { query: '', offset: 0 }
     const reply = await request('usage.sessions', input)
     if (read !== choiceRead) return
-    if (query) {
-      sessionPicker.choices = reply.choices ?? []
-      sessionPicker.previousOffset = reply.previousOffset ?? null
-      sessionPicker.nextOffset = reply.nextOffset ?? null
-    } else if (host === null) {
-      sessionPicker.machines = reply.machines ?? []
-      sessionPicker.projects = []
-      sessionPicker.choices = []
-      sessionPicker.previousOffset = null
-      sessionPicker.nextOffset = null
-    } else if (project === null) {
-      sessionPicker.projects = reply.projects ?? []
-      sessionPicker.choices = []
-      sessionPicker.previousOffset = null
-      sessionPicker.nextOffset = null
-    } else {
-      sessionPicker.choices = reply.choices ?? []
-      sessionPicker.previousOffset = reply.previousOffset ?? null
-      sessionPicker.nextOffset = reply.nextOffset ?? null
-    }
+    sessionPicker.workspace = reply.workspace ?? null
+    sessionPicker.choices = reply.choices ?? []
+    sessionPicker.previousOffset = reply.previousOffset ?? null
+    sessionPicker.nextOffset = reply.nextOffset ?? null
   } catch {
     if (read === choiceRead) sessionPicker.searchError = true
   } finally {
@@ -4522,31 +4440,9 @@ function resetSessionPaging() {
   sessionPicker.nextOffset = null
 }
 
-function navigateSessionPicker(host, project) {
-  clearTimeout(sessionSearchTimer)
-  $('session-search').value = ''
-  Object.assign(sessionPicker, {
-    host, project, projects: [], choices: [], searching: false, searchError: false, focusFirst: true,
-  })
-  if (host === null) sessionPicker.machines = []
-  resetSessionPaging()
-  loadSessionChoices()
-}
-
-function sessionPickerButtonData(button) {
-  return button?.dataset ?? null
-}
-
 function activateSessionPickerButton(button) {
-  const data = sessionPickerButtonData(button)
-  if (!data) return
-  if (data.sessionKey) {
-    selectSession(data.sessionKey)
-  } else if (data.sessionDrill === 'machine' && typeof data.sessionHost === 'string') {
-    navigateSessionPicker(data.sessionHost, null)
-  } else if (data.sessionDrill === 'project' && sessionPicker.host !== null) {
-    navigateSessionPicker(sessionPicker.host, data.sessionProject ?? '')
-  }
+  const data = button?.dataset ?? null
+  if (data?.sessionKey) selectSession(data.sessionKey)
 }
 
 function selectSession(key) {
@@ -4573,7 +4469,7 @@ function bindSessions() {
   $('session-choose').addEventListener('click', () => {
     search.value = ''
     Object.assign(sessionPicker, {
-      host: null, project: null, machines: [], projects: [], choices: [], pending: null, searching: false, searchError: false, focusFirst: false,
+      workspace: null, choices: [], pending: null, searching: false, searchError: false, focusFirst: false,
     })
     resetSessionPaging()
     picker.showModal()
@@ -4603,13 +4499,8 @@ function bindSessions() {
     if (event.key === 'Enter') activateSessionPickerButton(first)
     else first.focus()
   })
-  $('session-path').addEventListener('click', (event) => {
-    const crumb = event.target.closest('button[data-session-crumb]')?.dataset.sessionCrumb
-    if (crumb === 'machines') navigateSessionPicker(null, null)
-    else if (crumb === 'projects' && sessionPicker.host !== null) navigateSessionPicker(sessionPicker.host, null)
-  })
   $('session-results').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-session-key], button[data-session-drill]')
+    const button = event.target.closest('button[data-session-key]')
     if (button) activateSessionPickerButton(button)
   })
   $('session-clear').addEventListener('click', () => selectSession(null))
@@ -5802,6 +5693,12 @@ function renderProjectModels(models) {
 }
 
 function onFocusChanged() {
+  if ($('session-picker')?.open) {
+    resetSessionPaging()
+    sessionPicker.workspace = null
+    sessionPicker.choices = []
+    loadSessionChoices()
+  }
   if (state.view === 'projects') return loadProjects()
   state.projectsStale = true
 }

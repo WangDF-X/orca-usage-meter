@@ -385,22 +385,65 @@ test('global panel reminds to authorize SSH hosts when remote data is missing', 
   assert.equal(mounted.get('remote-hint').hidden, true)
 })
 
-test('session picker reminds about SSH host setup when no remote machine is listed', async () => {
-  const local = { host: 'local', sessions: 1, open: 0, projects: 1, latestAt: Date.now() }
-  const { get, settle } = await mountPanel(undefined, undefined, () => ({ machines: [local] }))
+test('session picker reminds about SSH host setup for an unauthorized remote workspace', async () => {
+  const workspace = { name: 'main', project: 'Console UI', hostLabel: 'devbox', remote: true, remoteAuthorized: false }
+  const { get, settle } = await mountPanel(undefined, undefined, () => ({ workspace, choices: [], previousOffset: null, nextOffset: null }))
   get('session-choose').listeners.click()
   await settle()
   assert.equal(get('session-remote-hint').hidden, false)
-  assert.match(get('session-remote-hint').textContent, /Add SSH hosts in Settings → Plugins → Usage Meter → SSH hosts/)
+  assert.match(get('session-remote-hint').textContent, /Add its SSH host in Settings → Plugins → Usage Meter → SSH hosts/)
   assert.match(get('session-remote-hint').textContent, /ssh-agent/)
+  assert.match(get('session-picker-status').textContent, /No sessions with recorded usage in this workspace/)
 })
 
-test('picker drills machine to project to session, searches across all, and safely renders titles', async () => {
+test('session picker explains an unavailable or empty focused workspace', async () => {
+  let reply = { workspace: null, choices: [], previousOffset: null, nextOffset: null }
+  const { get, settle } = await mountPanel(undefined, undefined, () => reply)
+  get('session-choose').listeners.click()
+  await settle()
+  assert.equal(get('session-picker-status').hidden, false)
+  assert.match(get('session-picker-status').textContent, /Could not determine the current Orca workspace/)
+  assert.equal(get('session-path').innerHTML, '')
+  get('session-picker').close()
+  reply = { workspace: { name: 'main', project: 'app', hostLabel: null, remote: false, remoteAuthorized: false }, choices: [], previousOffset: null, nextOffset: null }
+  get('session-choose').listeners.click()
+  await settle()
+  assert.match(get('session-picker-status').textContent, /No sessions with recorded usage in this workspace/)
+  assert.match(get('session-path').innerHTML, /Current workspace[\s\S]*app[\s\S]*main/)
+})
+
+test('an open session picker reloads at offset 0 and clears stale breadcrumb on failure when focus changes', async () => {
+  const workspace = { name: 'main', project: 'app', hostLabel: null, remote: false, remoteAuthorized: false }
+  const session = { key: 'k', id: 's1', provider: 'claude', host: 'local', project: 'app', title: 'One', latestAt: Date.now(), open: false }
+  let fail = false
+  const { get, calls, settle, pluginEvents } = await mountPanel(undefined, undefined, ({ query, offset }) => {
+    if (fail) throw new Error('boom')
+    return { workspace, choices: [session], previousOffset: offset > 0 ? 0 : null, nextOffset: query.trim() && offset === 0 ? 12 : null }
+  })
+  get('session-choose').listeners.click()
+  await settle()
+  get('session-search').value = 'one'
+  get('session-search').listeners.input()
+  await new Promise((resolve) => setTimeout(resolve, 180))
+  await settle()
+  get('session-next').listeners.click()
+  await settle()
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: 'one', offset: 12 } })
+  fail = true
+  const count = calls.length
+  await pluginEvents['usage.focus']({ workspaceId: 'other' })
+  await settle()
+  assert.equal(calls.length, count + 1)
+  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: 'one', offset: 0 } })
+  assert.equal(get('session-path').innerHTML, '')
+  assert.match(get('session-picker-status').textContent, /Could not load session usage/)
+})
+
+test('picker lists only the focused workspace sessions directly, searches within it, and safely renders titles', async () => {
   const session = { key: 'session-key', id: 'ses_123', provider: 'opencode', project: 'Console UI', model: 'gpt-5.4', host: 'ssh:devbox', latestAt: Date.now(), title: '<Refactor>', open: true }
-  const machine = { host: 'ssh:devbox', sessions: 1, open: 1, projects: 1, latestAt: session.latestAt }
-  const project = { host: 'ssh:devbox', project: 'Console UI', sessions: 1, open: 1, latestAt: session.latestAt }
+  const workspace = { name: 'main', project: 'Console UI', hostLabel: 'devbox', remote: true, remoteAuthorized: true }
   let composition = { injected: 10_000, instructionFiles: 3_000, toolCatalog: 2_000, messages: 15_000, replies: 2_000, tools: 30_000, compaction: 1_000 }
-  const { get, click, calls, settle, pluginEvents } = await mountPanel(undefined, undefined, ({ query, host, project: projectName, selected }) => {
+  const { get, click, calls, settle, pluginEvents } = await mountPanel(undefined, undefined, ({ query, selected }) => {
     if (selected) return {
       selected: {
         ...session, input: 300, output: 200, cacheRead: 1000, total: 1500, costUsd: 0.12,
@@ -414,42 +457,25 @@ test('picker drills machine to project to session, searches across all, and safe
         },
       },
     }
-    if (query && query.trim()) return { choices: [session], previousOffset: null, nextOffset: null }
-    if (host === undefined) return { machines: [machine] }
-    if (projectName === undefined) return { host, projects: [project] }
-    return { host, project: projectName, choices: [session], previousOffset: null, nextOffset: null }
+    return { workspace, choices: [session], previousOffset: null, nextOffset: null }
   })
   assert.equal(get('global-panel').hidden, true, 'session view is the default')
   get('session-choose').listeners.click()
   await settle()
   assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', offset: 0 } })
-  assert.match(get('session-results').innerHTML, /devbox/)
-  assert.match(get('session-results').innerHTML, /1 session[\s\S]*1 project[\s\S]*1 open now/)
-  assert.equal(get('session-remote-hint').hidden, true, 'a listed remote machine needs no setup hint')
-  assert.doesNotMatch(get('session-results').innerHTML, /&lt;Refactor&gt;/, 'sessions wait until a project is chosen')
-  click('session-results', { sessionDrill: 'machine', sessionHost: 'ssh:devbox' })
-  await settle()
-  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', host: 'ssh:devbox' } })
-  assert.match(get('session-results').innerHTML, /Console UI/)
-  assert.match(get('session-path').innerHTML, /Machines.*devbox/)
-  click('session-results', { sessionDrill: 'project', sessionProject: 'Console UI' })
-  await settle()
-  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', host: 'ssh:devbox', project: 'Console UI' } })
   assert.match(get('session-results').innerHTML, /&lt;Refactor&gt;/)
   assert.match(get('session-results').innerHTML, /Open now/)
   assert.match(get('session-results').innerHTML, /OpenCode/)
-  assert.doesNotMatch(get('session-results').innerHTML, /Console UI|ses_123|gpt-5\.4/)
-  assert.match(get('session-path').innerHTML, /Machines[\s\S]*devbox[\s\S]*Console UI/)
-  click('session-path', { sessionCrumb: 'machines' })
-  await settle()
-  assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: '', offset: 0 } })
+  assert.doesNotMatch(get('session-results').innerHTML, /ses_123|gpt-5\.4/)
+  assert.match(get('session-path').innerHTML, /Current workspace[\s\S]*devbox[\s\S]*Console UI[\s\S]*main/)
+  assert.equal(get('session-remote-hint').hidden, true, 'an authorized remote workspace needs no setup hint')
   get('session-search').value = 'ref'
   get('session-search').listeners.input()
   await new Promise((resolve) => setTimeout(resolve, 180))
   await settle()
   assert.deepEqual(calls.at(-1), { name: 'usage.sessions', input: { query: 'ref', offset: 0 } })
   assert.match(get('session-results').innerHTML, /&lt;Refactor&gt;/)
-  assert.match(get('session-results').innerHTML, /devbox › Console UI/)
+  assert.match(get('session-path').innerHTML, /devbox/)
   click('session-results', { sessionKey: session.key })
   await settle()
   assert.equal(get('session-picker').open, false)

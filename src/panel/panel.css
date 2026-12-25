@@ -1386,15 +1386,9 @@ button.session-crumb:focus-visible { outline: 2px solid var(--s1); outline-offse
 .session-choice:focus-visible, .session-search:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
 .session-choice b { font-weight: 650; }
 .session-choice .session-context { margin-top: 4px; }
-.session-choice--group { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.session-group-copy { display: grid; gap: 4px; min-width: 0; }
-.session-choice--group .session-context { margin-top: 0; }
 .session-choice-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .session-choice-head .session-name { overflow-wrap: anywhere; }
 .session-open-pill { flex: none; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--s3) 16%, transparent); color: var(--s3); font-size: 10.5px; font-weight: 620; }
-.session-meta-pill { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 88%, transparent); color: var(--muted-fg); font-size: 10.5px; font-weight: 580; }
-.session-node-arrow { color: var(--muted-fg); font-size: 18px; line-height: 1; }
-.session-location { overflow-wrap: anywhere; }
 #session-picker footer .filter-btn[hidden] { display: none; }
 
 #settings-dlg { width: min(560px, calc(100vw - 24px)); }

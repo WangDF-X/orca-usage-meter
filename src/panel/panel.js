@@ -1179,6 +1179,12 @@ function renderProjectModels(models) {
 }
 
 function onFocusChanged() {
+  if ($('session-picker')?.open) {
+    resetSessionPaging()
+    sessionPicker.workspace = null
+    sessionPicker.choices = []
+    loadSessionChoices()
+  }
   if (state.view === 'projects') return loadProjects()
   state.projectsStale = true
 }

@@ -78,12 +78,18 @@ function mockOrca({ settings = {}, workspaces = () => ({ workspaces: [] }), agen
 test('session picker uses source rows before global deduplication and labels exact open sessions', async (t) => {
   const id = '0197ba02-448a-7d25-b393-12f2536dcc6a';
   const restored = usageRecord({
-    provider: 'codex', model: 'gpt-6-sol', project: 'insights',
+    provider: 'codex', model: 'gpt-6-sol', project: 'insights', cwd: '/work/insights',
     sessionId: `rollout-2026-10-02T08-30-10-${id}`, ts: '2026-10-02T08:30:10Z', key: 'copied-turn',
     input: 40, output: 10, cacheRead: 50, cacheWrite: 25,
   });
   const original = { ...restored, sessionId: 'original' };
-  const mock = mockOrca({ agents: [{ sessionId: id, agent: 'codex', title: 'Session picker' }] });
+  const mock = mockOrca({
+    agents: [{ sessionId: id, agent: 'codex', title: 'Session picker' }],
+    focus: { workspaceId: 'w-insights', branch: 'main', displayName: 'main', terminals: [] },
+    workspaces: () => ({ workspaces: [
+      { id: 'w-insights', kind: 'worktree', name: 'main', project: 'insights', projectId: 'p-insights', path: '/work/insights', branch: 'main', hostId: 'local', hostLabel: null },
+    ] }),
+  });
   const scanner = fakeScanner(() => result([original], false, {
     sources: [
       { id: 'original', table: asTable([original]) },
@@ -104,7 +110,7 @@ test('session picker uses source rows before global deduplication and labels exa
   assert.equal(initial.selected.records, 1);
   assert.deepEqual(initial.selected.byModel.map(({ model, total }) => [model, total]), [['gpt-6-sol', 100]]);
   assert.equal(initial.selected.activity.buckets[0].total, 100);
-  assert.equal((await sessions({ query: 'devbox', selected: sessionKey('codex', 'ssh:devbox', id) })).selected.total, 130);
+  assert.equal((await sessions({ selected: sessionKey('codex', 'ssh:devbox', id) })).selected.total, 130);
   assert.equal((await sessions({ selected: 'missing' })).selected, null);
   assert.equal(scanner.calls.scan, 1, 'typing or choosing does not start another disk scan');
   await assert.rejects(sessions({ offset: -1 }), { code: 'invalid_params' });
@@ -632,51 +638,118 @@ test('remote workspaces do not add SSH hosts unless the user configured sshHosts
   await worker.stop();
 });
 
-test('session picker lists machines, projects and group sessions with titles and open state', async (t) => {
-  const mock = mockOrca({ agents: [{ sessionId: 's1', agent: 'claude', title: 'Open session' }] });
+test('session picker lists only sessions in the focused local workspace', async (t) => {
+  const focus = { workspaceId: 'w-alpha', branch: 'main', displayName: 'main', terminals: [] };
+  const rows = [
+    { id: 'w-alpha', kind: 'worktree', name: 'main', project: 'alpha', projectId: 'p-alpha', path: '/work/alpha', branch: 'main', hostId: 'local', hostLabel: null },
+    { id: 'w-beta', kind: 'worktree', name: 'feat', project: 'beta', projectId: 'p-beta', path: '/work/beta', branch: 'feat', hostId: 'local', hostLabel: null },
+  ];
+  const mock = mockOrca({
+    agents: [{ sessionId: 's1', agent: 'claude', title: 'Open session' }],
+    focus,
+    workspaces: () => ({ workspaces: rows, truncated: false }),
+  });
   const scanner = fakeScanner(() => result([
-    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's1', input: 100 }),
-    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's2', input: 200, ts: '2026-10-02T09:00:00Z' }),
-    usageRecord({ provider: 'codex', project: 'beta', sessionId: 's3', input: 300 }),
-    usageRecord({ provider: 'opencode', project: 'alpha', sessionId: 's4', input: 400, host: 'ssh:H20' }),
+    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's1', cwd: '/work/alpha/sub', input: 100 }),
+    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's2', cwd: '/work/alpha', input: 200, ts: '2026-10-02T09:00:00Z' }),
+    usageRecord({ provider: 'claude', project: 'alpha', sessionId: 's5', cwd: '/work/alphabeta', input: 500 }),
+    usageRecord({ provider: 'codex', project: 'beta', sessionId: 's3', cwd: '/work/beta', input: 300 }),
+    usageRecord({ provider: 'opencode', project: 'alpha', sessionId: 's4', cwd: '/work/alpha', input: 400, host: 'ssh:H20' }),
   ]));
   const worker = startWorker(mock.orca, scanner, { now: NOON, pollMs: 60_000 });
   t.after(() => worker.stop());
   await worker.ready;
   const sessions = mock.handlers.get('usage.sessions');
   const root = await sessions({ query: '' });
-  assert.equal(root.choices, undefined);
-  assert.deepEqual(root.machines.map(({ host, sessions: count, open, projects, latestAt }) => ({ host, count, open, projects, latestAt: Number.isFinite(latestAt) })), [
-    { host: 'local', count: 3, open: 1, projects: 2, latestAt: true },
-    { host: 'ssh:H20', count: 1, open: 0, projects: 1, latestAt: true },
+  assert.deepEqual(root.workspace, { name: 'main', project: 'alpha', hostLabel: null, remote: false, remoteAuthorized: false });
+  assert.equal(root.machines, undefined);
+  assert.deepEqual(root.choices.map(({ id, title, open, host }) => ({ id, title, open, host })), [
+    { id: 's1', title: 'Open session', open: true, host: 'local' },
+    { id: 's2', title: '', open: false, host: 'local' },
   ]);
-  assert.equal(root.total, 4);
-  const local = await sessions({ query: '', host: 'local' });
-  assert.deepEqual(local.projects.map(({ project, sessions: count, open }) => ({ project, count, open })), [
-    { project: 'alpha', count: 2, open: 1 },
-    { project: 'beta', count: 1, open: 0 },
+  const found = await sessions({ query: 's2', offset: 0 });
+  assert.deepEqual(found.choices.map(({ id }) => id), ['s2']);
+  assert.deepEqual(found.workspace, root.workspace);
+  const other = await sessions({ query: 's3', offset: 0 });
+  assert.deepEqual(other.choices, []);
+  focus.workspaceId = 'w-beta';
+  focus.branch = 'feat';
+  focus.displayName = 'feat';
+  const beta = await sessions({ query: '' });
+  assert.deepEqual(beta.workspace, { name: 'feat', project: 'beta', hostLabel: null, remote: false, remoteAuthorized: false });
+  assert.deepEqual(beta.choices.map(({ id }) => id), ['s3']);
+});
+
+test('session picker reports a missing workspace and never falls back to local records for a remote workspace', async (t) => {
+  const remoteFocus = { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] };
+  const remoteRows = [
+    { id: 'w-remote', kind: 'worktree', name: 'main', project: 'webavatar', projectId: 'p-remote', path: '/home/me/webavatar', branch: 'main', hostId: 'ssh:ssh-h20', hostLabel: 'H20' },
+  ];
+  const remoteMock = mockOrca({ focus: remoteFocus, workspaces: () => ({ workspaces: remoteRows }) });
+  const remoteWorker = startWorker(remoteMock.orca, fakeScanner(() => result([usageRecord({ cwd: '/home/me/webavatar' })])), { now: NOON, pollMs: 60_000 });
+  t.after(() => remoteWorker.stop());
+  await remoteWorker.ready;
+  const remote = await remoteMock.handlers.get('usage.sessions')({ query: '' });
+  assert.deepEqual(remote.workspace, { name: 'main', project: 'webavatar', hostLabel: 'H20', remote: true, remoteAuthorized: false });
+  assert.deepEqual(remote.choices, [], 'a remote workspace does not read local records with the same path');
+
+  const missingMock = mockOrca({ focus: { workspaceId: 'missing', branch: 'main', displayName: 'main', terminals: [] } });
+  const missingWorker = startWorker(missingMock.orca, fakeScanner(() => result([usageRecord({ cwd: '/work/app' })])), { now: NOON, pollMs: 60_000 });
+  t.after(() => missingWorker.stop());
+  await missingWorker.ready;
+  assert.deepEqual(await missingMock.handlers.get('usage.sessions')({ query: '' }), {
+    selected: null, workspace: null, choices: [], previousOffset: null, nextOffset: null,
+  });
+});
+
+test('workspace session matching folds local Windows paths and keeps remote POSIX paths case-sensitive', async (t) => {
+  const localFocus = { workspaceId: 'w-win', branch: 'main', displayName: 'main', terminals: [] };
+  const localRows = [
+    { id: 'w-win', kind: 'worktree', name: 'main', project: 'App', projectId: 'p-app', path: 'C:\\Work\\App', branch: 'main', hostId: 'local', hostLabel: null },
+  ];
+  const localMock = mockOrca({ focus: localFocus, workspaces: () => ({ workspaces: localRows }) });
+  const localWorker = startWorker(localMock.orca, fakeScanner(() => result([
+    usageRecord({ sessionId: 'local-win', cwd: 'c:/work/app/sub' }),
+    usageRecord({ sessionId: 'other', cwd: 'C:/Work/Other' }),
+  ])), { now: NOON, pollMs: 60_000, platform: 'win32' });
+  t.after(() => localWorker.stop());
+  await localWorker.ready;
+  assert.deepEqual((await localMock.handlers.get('usage.sessions')({ query: '' })).choices.map(({ id }) => id), ['local-win']);
+
+  const remoteFocus = { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] };
+  const remoteRows = [
+    { id: 'w-remote', kind: 'worktree', name: 'main', project: 'App', projectId: 'p-remote', path: '/home/Me/App', branch: 'main', hostId: 'ssh:ssh-h20', hostLabel: 'H20' },
+  ];
+  const remoteMock = mockOrca({ settings: { sshHosts: 'H20' }, focus: remoteFocus, workspaces: () => ({ workspaces: remoteRows }) });
+  const ssh = fakeSsh();
+  ssh.setRecords('H20', [
+    usageRecord({ host: 'ssh:H20', cwd: '/home/me/app', sessionId: 'remote-lower' }),
+    usageRecord({ host: 'ssh:H20', cwd: '/home/Me/App', sessionId: 'remote-exact' }),
   ]);
-  const alpha = await sessions({ query: '', host: 'local', project: 'alpha' });
-  assert.deepEqual(alpha.choices.map(({ id, title, open }) => ({ id, title, open })), [
-    { id: 's1', title: 'Open session', open: true },
-    { id: 's2', title: '', open: false },
-  ]);
-  const remote = await sessions({ query: '', host: 'ssh:H20', project: 'alpha' });
-  assert.equal(remote.choices.length, 1);
-  assert.equal(remote.choices[0].host, 'ssh:H20');
-  await assert.rejects(sessions({ query: '', project: 'alpha' }), { code: 'invalid_params' });
-  await assert.rejects(sessions({ query: '', host: '' }), { code: 'invalid_params' });
+  const remoteWorker = startWorker(remoteMock.orca, fakeScanner(), { now: NOON, pollMs: 60_000, platform: 'win32', makeSshSource: ssh.make });
+  t.after(() => remoteWorker.stop());
+  await remoteWorker.ready;
+  const remote = await remoteMock.handlers.get('usage.sessions')({ query: '' });
+  assert.equal(remote.workspace.remote, true);
+  assert.equal(remote.workspace.remoteAuthorized, true);
+  assert.deepEqual(remote.choices.map(({ id }) => id), ['remote-exact']);
 });
 
 test('remote Codex and OpenCode session titles from the SSH host appear in the picker and selected session', async (t) => {
   const id = '01a24a47-bae4-7a73-b3fc-7aa02c93ea42';
   const rawId = `rollout-2026-12-06T15-35-47-${id}`;
   const opencodeId = 'ses_remote';
-  const mock = mockOrca({ settings: { sshHosts: 'H20' } });
+  const mock = mockOrca({
+    settings: { sshHosts: 'H20' },
+    focus: { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] },
+    workspaces: () => ({ workspaces: [
+      { id: 'w-remote', kind: 'worktree', name: 'main', project: 'webavatar', projectId: 'p-remote', path: '/home/me/webavatar', branch: 'main', hostId: 'ssh:ssh-h20', hostLabel: 'H20' },
+    ] }),
+  });
   const ssh = fakeSsh();
   ssh.setRecords('H20', [
-    usageRecord({ provider: 'codex', model: 'gpt-6.2-sol', host: 'ssh:H20', sessionId: rawId, input: 700 }),
-    usageRecord({ provider: 'opencode', model: 'opencode/glm-5', host: 'ssh:H20', sessionId: opencodeId, input: 300 }),
+    usageRecord({ provider: 'codex', model: 'gpt-6.2-sol', host: 'ssh:H20', cwd: '/home/me/webavatar', sessionId: rawId, input: 700 }),
+    usageRecord({ provider: 'opencode', model: 'opencode/glm-5', host: 'ssh:H20', cwd: '/home/me/webavatar', sessionId: opencodeId, input: 300 }),
   ]);
   ssh.setTitles('H20', [
     [sessionKey('codex', 'ssh:H20', id), '集成 Codex 到 Orca'],
@@ -699,9 +772,15 @@ test('remote Codex and OpenCode session titles from the SSH host appear in the p
 
 test('missing remote titles are resolved once for the picker and selected session', async (t) => {
   const id = '01a27aa5-1a63-7000-a31f-ced10b714f4b';
-  const mock = mockOrca({ settings: { sshHosts: 'H20' } });
+  const mock = mockOrca({
+    settings: { sshHosts: 'H20' },
+    focus: { workspaceId: 'w-remote', branch: 'main', displayName: 'main', terminals: [] },
+    workspaces: () => ({ workspaces: [
+      { id: 'w-remote', kind: 'worktree', name: 'main', project: 'webavatar', projectId: 'p-remote', path: '/home/me/webavatar', branch: 'main', hostId: 'ssh:ssh-h20', hostLabel: 'H20' },
+    ] }),
+  });
   const ssh = fakeSsh();
-  ssh.setRecords('H20', [usageRecord({ provider: 'codex', host: 'ssh:H20', sessionId: `rollout-2026-12-16T00-59-30-${id}` })]);
+  ssh.setRecords('H20', [usageRecord({ provider: 'codex', host: 'ssh:H20', cwd: '/home/me/webavatar', sessionId: `rollout-2026-12-16T00-59-30-${id}` })]);
   ssh.setResolvedTitle('H20', 'codex', id, 'Recovered remote title');
   const worker = startWorker(mock.orca, fakeScanner(), { now: NOON, pollMs: 60_000, makeSshSource: ssh.make });
   t.after(() => worker.stop());

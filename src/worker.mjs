@@ -16,10 +16,8 @@ import {
   createSessionIndex,
   searchSessionChoices,
   sessionChoices,
-  sessionGroupChoices,
   sessionKey,
-  sessionMachines,
-  sessionProjects,
+  sessionWorkspaceChoices,
 } from './core/sessions.mjs';
 import { asTable, distinctNames } from './core/table.mjs';
 import { zstdAvailable } from './node/zstd.mjs';
@@ -201,16 +199,40 @@ export function startWorker(orca, scanner, {
     return { ...report, sources: gathered.statuses, ...(scope.scopeError ? { scopeError: scope.scopeError } : {}) };
   }
 
-  async function selectedSessions({ query, offset, host, project, selected, refresh }) {
+  // The focused Orca workspace's usage sessions. Records match when their latest non-empty cwd is
+  // under the workspace path; local workspaces only read local records, and remote workspaces only
+  // read SSH records because Orca's public workspace hostId does not map to sshHosts aliases.
+  async function workspacePickerScope() {
+    const listing = await workspaceTable();
+    const focused = await focusedWorkspace(listing.rows);
+    if (!focused?.matched || !usableWorkspacePath(focused.path)) return null;
+    const remote = focused.remote === true;
+    return {
+      info: {
+        name: focused.displayName || focused.branch || lastPathSegment(focused.path) || focused.path,
+        project: focused.projectName || null,
+        hostLabel: focused.hostLabel || null,
+        remote,
+        remoteAuthorized: sources.size > 0,
+      },
+      remote,
+      match: createWorkspaceMatcher([{ path: focused.path }], { caseInsensitive: !remote && platform === 'win32' }),
+    };
+  }
+
+  async function selectedSessions({ query, offset, selected, refresh }) {
     // Reuse the startup scan without waiting for the status bar or a global report.
     if (refresh) await gather({ force: true, detach: false });
     else if (sessionFiles === null) await (pollScan ?? gather({ force: false, detach: false }));
-    const hosted = host !== undefined;
-    if (query === undefined && !hosted && !selected) return { selected: null };
+    const listing = query !== undefined;
+    if (!listing && !selected) return { selected: null };
+    const scope = listing ? await workspacePickerScope() : null;
+    if (listing && !scope) {
+      return { selected: null, workspace: null, choices: [], previousOffset: null, nextOffset: null };
+    }
     const localFiles = sessionFiles;
     const folders = sessionFolders;
-    const listing = query !== undefined || hosted;
-    const reload = refresh || (query === '' && !hosted && offset === 0);
+    const reload = refresh || (query === '' && offset === 0);
     const annotations = openSessionTitles(reload);
     const catalog = selected ? await priceBook.catalog() : null;
     sessionIndex ??= createSessionIndex();
@@ -246,7 +268,14 @@ export function startWorker(orca, scanner, {
       if (!remote.size) return local ?? new Map();
       return new Map([...remote, ...(local ?? [])]);
     });
-    const recent = listing ? sessionIndex.recent() : null;
+    let recent = listing ? sessionIndex.recent() : null;
+    if (listing) {
+      recent = recent.filter((meta) => {
+        if (scope.remote ? (!meta.host || meta.host === 'local') : (meta.host && meta.host !== 'local')) return false;
+        const cwd = sessionIndex.cwdOf(meta.key);
+        return Boolean(cwd) && Boolean(scope.match(cwd));
+      });
+    }
     const detailWork = summary
       ? summary.host === 'local'
         ? Promise.all([
@@ -270,33 +299,22 @@ export function startWorker(orca, scanner, {
       }
     };
     if (listing) {
-      // Only search or a project's session list displays titles; machine/project counts do not,
-      // so opening the picker on its first level stays fast and resolves titles lazily.
-      if (query !== undefined && query.trim()) {
-        for (const meta of recent) noteMissingTitle(meta);
-      } else if (host !== undefined && project !== undefined) {
-        const wantedProject = project || '';
-        for (const meta of recent) {
-          if (meta.host === host && (meta.project || '') === wantedProject) noteMissingTitle(meta);
-        }
-      }
+      for (const meta of recent) noteMissingTitle(meta);
     }
     if (summary) noteMissingTitle(summary);
     if (missingTitles.size) await hydrateRemoteTitles([...missingTitles.values()], titles, refresh);
     let picker = {};
     if (listing) {
-      if (query !== undefined && query.trim()) {
+      if (query.trim()) {
         picker = searchSessionChoices(recent, open, query, offset, titles);
       } else {
-        const choices = sessionChoices(recent, open, titles);
-        if (!hosted) {
-          picker = { machines: sessionMachines(choices), total: choices.length };
-        } else if (project === undefined) {
-          picker = { host, projects: sessionProjects(choices, host), total: choices.length };
-        } else {
-          picker = { host, project, choices: sessionGroupChoices(choices, host, project), previousOffset: null, nextOffset: null };
-        }
+        picker = {
+          choices: sessionWorkspaceChoices(sessionChoices(recent, open, titles)),
+          previousOffset: null,
+          nextOffset: null,
+        };
       }
+      picker.workspace = scope.info;
     }
     return {
       ...picker,
@@ -1195,17 +1213,14 @@ function parseToggleInput(input) {
 function parseSessionsInput(input) {
   const body = input === undefined ? {} : input;
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw invalidParams('usage.sessions input must be an object');
-  const { query, offset = 0, host, project, selected, refresh = false } = body;
+  const { query, offset = 0, selected, refresh = false } = body;
   if (typeof refresh !== 'boolean') throw invalidParams('refresh must be a boolean');
   if (query !== undefined && (typeof query !== 'string' || query.length > 300)) throw invalidParams('query must be a string of at most 300 characters');
   if (!Number.isSafeInteger(offset) || offset < 0) throw invalidParams('offset must be a non-negative integer');
-  if (host !== undefined && (typeof host !== 'string' || host === '' || host.length > 512)) throw invalidParams('host must be a non-empty string of at most 512 characters');
-  if (project !== undefined && (typeof project !== 'string' || project.length > 2048)) throw invalidParams('project must be a string of at most 2048 characters');
-  if (project !== undefined && host === undefined) throw invalidParams('project requires host');
   if (selected !== undefined && (typeof selected !== 'string' || !selected || selected.length > 1500)) {
     throw invalidParams('selected must be a non-empty session key of at most 1500 characters');
   }
-  return { query, offset, host, project, selected, refresh };
+  return { query, offset, selected, refresh };
 }
 
 function parsePricesInput(input) {

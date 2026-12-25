@@ -1,14 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  searchSessionChoices,
-  sessionChoices,
-  sessionGroupChoices,
-  sessionMachines,
-  sessionProjects,
-} from '../src/core/sessions.mjs';
+import { createSessionIndex, searchSessionChoices, sessionChoices, sessionKey, sessionWorkspaceChoices } from '../src/core/sessions.mjs';
+import { asTable } from '../src/core/table.mjs';
 
-test('session hierarchy groups by machine, then project, then session', () => {
+test('workspace choices keep open agents first and search ranks open matches first', () => {
   const recent = [
     { key: '["claude","local","a"]', id: 'a', provider: 'claude', host: 'local', latestAt: 300, project: 'alpha', model: 'm' },
     { key: '["opencode","ssh:H20","b"]', id: 'b', provider: 'opencode', host: 'ssh:H20', latestAt: 200, project: 'beta', model: 'm' },
@@ -24,35 +19,45 @@ test('session hierarchy groups by machine, then project, then session', () => {
     { key: recent[2].key, title: 'Open C', open: true },
     { key: recent[3].key, title: '', open: false },
   ]);
-
-  assert.deepEqual(sessionMachines(choices), [
-    { host: 'local', sessions: 2, open: 1, projects: 1, latestAt: 300 },
-    { host: 'ssh:H20', sessions: 2, open: 0, projects: 2, latestAt: 200 },
+  assert.deepEqual(sessionWorkspaceChoices(choices).map((choice) => choice.key), [
+    recent[2].key,
+    recent[0].key,
+    recent[1].key,
+    recent[3].key,
   ]);
-  assert.deepEqual(sessionProjects(choices, 'ssh:H20'), [
-    { host: 'ssh:H20', project: 'beta', sessions: 1, open: 0, latestAt: 200 },
-    { host: 'ssh:H20', project: '', sessions: 1, open: 0, latestAt: 50 },
-  ]);
-  assert.deepEqual(sessionGroupChoices(choices, 'local', 'alpha').map((choice) => choice.key), [recent[2].key, recent[0].key]);
-  assert.deepEqual(sessionGroupChoices(choices, 'ssh:H20', '').map((choice) => choice.key), [recent[3].key]);
-  assert.deepEqual(sessionGroupChoices(choices, 'local', 'missing'), []);
 });
 
-test('hierarchy keeps JSON-safe finite timestamps and search still ranks open matches first', () => {
+test('workspace choices sort missing timestamps last and search still ranks open matches first', () => {
   const recent = [
     { key: '["claude","local","old"]', id: 'old', provider: 'claude', host: 'local', latestAt: -Infinity, project: '', model: '' },
     { key: '["codex","local","fix"]', id: 'fix', provider: 'codex', host: 'local', latestAt: 500, project: 'app', model: 'm' },
   ];
   const annotations = new Map([['["claude","local","old"]', { title: 'Fix old' }]]);
   const choices = sessionChoices(recent, annotations, new Map());
-  assert.deepEqual(sessionMachines(choices), [{ host: 'local', sessions: 2, open: 1, projects: 2, latestAt: 500 }]);
-  assert.deepEqual(sessionProjects(choices, 'local'), [
-    { host: 'local', project: 'app', sessions: 1, open: 0, latestAt: 500 },
-    { host: 'local', project: '', sessions: 1, open: 1, latestAt: null },
-  ]);
+  assert.deepEqual(sessionWorkspaceChoices(choices).map((choice) => choice.key), [recent[0].key, recent[1].key]);
   const found = searchSessionChoices(recent, annotations, 'fix', 0, new Map()).choices;
   assert.deepEqual(found.map(({ key, open, title }) => ({ key, open, title })), [
     { key: recent[0].key, open: true, title: 'Fix old' },
     { key: recent[1].key, open: false, title: '' },
   ]);
+});
+
+test('session index remembers the latest non-empty cwd for workspace filtering', () => {
+  const index = createSessionIndex();
+  const first = sessionKey('claude', 'local', 's1');
+  const second = sessionKey('claude', 'local', 's2');
+  const outOfOrder = sessionKey('claude', 'local', 's3');
+  index.update([asTable([
+    { provider: 'claude', ts: '2026-10-01T09:00:00Z', model: 'm', project: 'alpha', sessionId: 's1', cwd: '/work/a', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { provider: 'claude', ts: '2026-10-02T09:00:00Z', model: 'm', project: 'alpha', sessionId: 's1', cwd: '/work/b', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { provider: 'claude', ts: '2026-10-03T09:00:00Z', model: 'm', project: 'alpha', sessionId: 's1', cwd: '', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { provider: 'claude', ts: '2026-10-01T09:00:00Z', model: 'm', project: 'beta', sessionId: 's2', cwd: '', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { provider: 'claude', ts: '2026-10-03T09:00:00Z', model: 'm', project: 'gamma', sessionId: 's3', cwd: '', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { provider: 'claude', ts: '2026-10-02T09:00:00Z', model: 'm', project: 'gamma', sessionId: 's3', cwd: '/work/latest-non-empty', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { provider: 'claude', ts: '2026-10-01T09:00:00Z', model: 'm', project: 'gamma', sessionId: 's3', cwd: '/work/older', host: 'local', input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+  ])]);
+  assert.equal(index.cwdOf(first), '/work/b', 'the latest non-empty cwd wins');
+  assert.equal(index.cwdOf(second), '', 'sessions without cwd stay unattributed');
+  assert.equal(index.cwdOf(outOfOrder), '/work/latest-non-empty', 'an out-of-order empty newest row does not hide an older cwd');
+  assert.equal(index.cwdOf('missing'), '');
 });
