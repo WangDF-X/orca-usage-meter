@@ -24,6 +24,16 @@ export function homeDir({ platform = process.platform, env = process.env, home =
   return (platform === 'win32' ? nonEmpty(env.USERPROFILE) : undefined) ?? nonEmpty(env.HOME) ?? home;
 }
 
+export function orcaUserDataDir({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+  const p = pathFor(platform);
+  const base = homeDir({ platform, env, home });
+  return nonEmpty(env.ORCA_USER_DATA_PATH) ?? (platform === 'darwin'
+    ? p.join(base, 'Library', 'Application Support', 'orca')
+    : platform === 'win32'
+      ? p.join(nonEmpty(env.APPDATA) ?? p.join(base, 'AppData', 'Roaming'), 'orca')
+      : p.join(nonEmpty(env.XDG_CONFIG_HOME) ?? p.join(base, '.config'), 'orca'));
+}
+
 // Only Orca's known account containers are enumerated; credentials and other home files
 // are never opened. Keep candidates (including absent defaults) for scanner diagnostics.
 export async function rootSpecs({
@@ -41,11 +51,7 @@ export async function rootSpecs({
     ...splitList(env.CLAUDE_CONFIG_DIR).map((path) => ({ path, kind: 'claude', source: 'environment' })),
     ...(nonEmpty(env.CODEX_HOME) ? [{ path: nonEmpty(env.CODEX_HOME), kind: 'codex', source: 'environment' }] : []),
   ];
-  const userData = nonEmpty(env.ORCA_USER_DATA_PATH) ?? (platform === 'darwin'
-    ? p.join(base, 'Library', 'Application Support', 'orca')
-    : platform === 'win32'
-      ? p.join(nonEmpty(env.APPDATA) ?? p.join(base, 'AppData', 'Roaming'), 'orca')
-      : p.join(nonEmpty(env.XDG_CONFIG_HOME) ?? p.join(base, '.config'), 'orca'));
+  const userData = orcaUserDataDir({ platform, env, home });
   for (const [kind, container] of [['claude', 'claude-profiles'], ['codex', 'codex-accounts']]) {
     const dir = p.join(userData, container);
     let entries;

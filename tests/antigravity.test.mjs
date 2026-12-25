@@ -212,7 +212,7 @@ test('macOS discovers isolated Orca conversations, deduplicates copies and honor
   { skip: !sqlite }, async (t) => {
     const { home, file, db } = await conversation(t);
     const scanner = createScanner({ home, env: {}, platform: 'darwin', threads: 0 });
-    const root = path.posix.join(home, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+    const root = path.posix.join(home, 'Library', 'Application Support', 'orca', 'agy-sessions');
     const dir = path.join(root, 'managed', 'conversations');
     const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
     db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'])]));
@@ -233,7 +233,7 @@ test('macOS discovers isolated Orca conversations, deduplicates copies and honor
 
 test('macOS keeps scanning Orca sessions after a permission error', { skip: !sqlite }, async (t) => {
   const { home, file, db } = await conversation(t);
-  const root = path.posix.join(home, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+  const root = path.posix.join(home, 'Library', 'Application Support', 'orca', 'agy-sessions');
   const dir = path.posix.join(root, 'valid', 'conversations');
   await fs.mkdir(dir, { recursive: true });
   const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
@@ -262,4 +262,22 @@ test('macOS keeps scanning Orca sessions after a permission error', { skip: !sql
   assert.equal(managed.records, 1);
   assert.equal(result.records.length, 1);
   assert.match(managed.message, /Cannot inspect some Orca sessions/);
+});
+
+test('macOS honors ORCA_USER_DATA_PATH when discovering Orca Antigravity sessions', { skip: !sqlite }, async (t) => {
+  const { home, file, db } = await conversation(t);
+  const userData = path.posix.join(home, 'custom-orca');
+  const root = path.posix.join(userData, 'agy-sessions');
+  const dir = path.posix.join(root, 'managed', 'conversations');
+  await fs.mkdir(dir, { recursive: true });
+  const usage = wire([2, 100], [3, 20], [4, 7], [5, 50], [9, 5], [10, 15], [11, 'response']);
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(1, wire([1, wire([4, usage], [19, 'gemini'], [9, wire([4, wire([1, 1800000000])])])]));
+  await fs.copyFile(file, path.posix.join(dir, path.basename(file)));
+  const scanner = createScanner({ home, env: { ORCA_USER_DATA_PATH: userData }, platform: 'darwin', threads: 0 });
+  scanner.setExtraRoots({ disabled: [path.posix.join(home, '.gemini', 'antigravity-cli', 'conversations')] });
+  const result = await scanner.scan({ force: true });
+  const managed = result.folders.find((f) => f.path === root);
+  assert.equal(managed?.state, 'ok');
+  assert.equal(managed.records, 1);
+  assert.equal(result.records.length, 1);
 });

@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { catalogContextWindow, resolveModelContextWindow } from '../core/model-context.mjs';
 import { createContextTimeline } from '../core/session-context.mjs';
 import { RecordTable } from '../core/table.mjs';
-import { homeDir, isTurnedOff, pathFor } from './paths.mjs';
+import { homeDir, isTurnedOff, orcaUserDataDir, pathFor } from './paths.mjs';
 import { sqliteFileKey } from './sqlite-files.mjs';
 
 const DB_NAME = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.db$/i;
@@ -13,7 +13,7 @@ const MAX_TIME = Date.UTC(2100, 0, 1);
 export function createAntigravitySource({ platform, env, home, fs, names }) {
   const p = pathFor(platform);
   const base = homeDir({ platform, env, home });
-  const root = p.join(base, 'Library', 'Application Support', 'Orca', 'agy-sessions');
+  const root = p.join(orcaUserDataDir({ platform, env, home }), 'agy-sessions');
   const scanners = new Map();
   return { scan, reset: () => scanners.clear() };
 
