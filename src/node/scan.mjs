@@ -24,9 +24,6 @@ const OPENCODE_CACHE_FILE = 'opencode-cache-v1.json';
 const LEGACY_CACHE_VERSIONS = new Set([4, 5]);
 const REUSE_MS = 5_000;
 const SAVE_EVERY_MS = 30_000;
-// Files read whole for the first time go to parse threads when they are at most this big.
-// Compressed files over this size are skipped: they are never read whole on the calling thread.
-const THREAD_MAX_BYTES = 64 << 20;
 // Saves append changed files to a journal. The whole cache is rewritten (journal emptied) on the first
 // save, after reset, when more files changed than this, or once the journal is this big.
 const JOURNAL_MAX_FILES = 512;
@@ -253,7 +250,6 @@ export function createScanner({
       pool,
       markers: MARKER_BYTES[file.kind],
       open: (f, state) => createParser(f.kind, f.ctx, state),
-      maxWholeBytes: THREAD_MAX_BYTES,
       oversizedKey: oversized.get(file.path) ?? null,
     });
     if (result.status === 'skipped' && result.reason === 'too-large' && result.key) {
