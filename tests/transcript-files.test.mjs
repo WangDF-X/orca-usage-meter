@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { fileText, readTranscript } from '../src/node/transcript-files.mjs';
-import { zstdAvailable } from '../src/node/zstd.mjs';
+import { MAX_BUFFERED_BYTES, zstdAvailable } from '../src/node/zstd.mjs';
 
 const CTX = { sessionId: 's', project: 'p' };
 const transcript = (path, extra = {}) => ({ path, kind: 'claude', ctx: CTX, compressed: false, ...extra });
@@ -207,11 +207,32 @@ test('a .zst transcript is never tailed: a grown key re-reads it whole', { skip:
   assert.equal(again.consumer.state().text, 'one\ntwo\nthree\n');
 });
 
-test('a .zst transcript over maxWholeBytes is skipped as too-large', { skip: zstdSkip }, async () => {
+test('stream a large .zst despite a legacy size skip and reuse the parsed result', { skip: zstdSkip }, async () => {
   const Z = '/t/c.jsonl.zst';
   const fs = memoryFs({ [Z]: { data: zlib.zstdCompressSync(Buffer.from('one\ntwo\n')), mtimeMs: 1000 } });
-  const result = await readTranscript({ fs, file: transcript(Z, { compressed: true }), open, maxWholeBytes: 4 });
-  assert.deepEqual({ ...result, key: typeof result.key }, { status: 'skipped', reason: 'too-large', key: 'string' });
+  const file = transcript(Z, { compressed: true });
+  // Model a large input without allocating a 64 MiB fixture. Check routing through the pool.
+  const size = MAX_BUFFERED_BYTES + 1;
+  const stat = { ...await fs.stat(Z), size };
+  const pool = { async parse(job) {
+    assert.equal(job.size, size);
+    return { offset: size, state: { parsed: true } };
+  } };
+  const opts = { fs, file, open, stat, pool, oversizedKey: `1000:${size}` };
+  const over = await readTranscript({ ...opts, maxCompressedBytes: size - 1 });
+  assert.equal(over.reason, 'too-large');
+  assert.equal(fs.log.opens, 0);
+  const result = await readTranscript(opts);
+  assert.equal(result.status, 'read');
+  assert.deepEqual(result.state, { parsed: true });
+  assert.equal((await readTranscript({ ...opts, prior: resume(result) })).status, 'unchanged');
+  pool.parse = async () => { throw new Error('decompressed transcript is too large'); };
+  const capped = await readTranscript({ ...opts, pool });
+  assert.equal(capped.reason, 'too-large');
+  assert.notEqual(capped.key, opts.oversizedKey);
+  const opens = fs.log.opens;
+  assert.equal((await readTranscript({ ...opts, oversizedKey: capped.key })).reason, 'too-large');
+  assert.equal(fs.log.opens, opens);
 });
 
 test('a .zst transcript that decompresses past the cap is skipped, and not decompressed again until it changes', { skip: zstdSkip }, async () => {

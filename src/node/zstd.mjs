@@ -122,6 +122,7 @@ export async function forEachLines(buf, onLines, maxBytes = 768 << 20, decoder =
   if (!check.complete()) throw new Error(TRUNCATED);
 }
 
+export const MAX_BUFFERED_BYTES = 64 << 20;
 const ZIN_BYTES = 256 << 10;
 const ZOUT_BYTES = 1 << 20;
 
@@ -136,6 +137,8 @@ export async function readLines(fh, size, onLines, scratch = {}, maxBytes = 768 
   } else z.reset();
   if (typeof z._handle?.writeSync !== 'function' || !(z._writeState instanceof Uint32Array)) {
     z.close();
+    // Only the compatibility decoder buffers the entire compressed file.
+    if (size > MAX_BUFFERED_BYTES) throw new Error(TOO_LARGE);
     const buf = Buffer.allocUnsafe(size);
     let got = 0;
     for (let n; got < size && (n = (await fh.read(buf, got, size - got, got)).bytesRead) > 0; ) got += n;

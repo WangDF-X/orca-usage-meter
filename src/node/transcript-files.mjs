@@ -2,7 +2,7 @@
 import { PROVIDERS } from '../core/providers.mjs';
 import { markedLines } from './lines.mjs';
 import { isTurnedOff, pathFor, pathIdentity as identityOf } from './paths.mjs';
-import { TOO_LARGE, readLines, zstdAvailable } from './zstd.mjs';
+import { MAX_BUFFERED_BYTES, TOO_LARGE, readLines, zstdAvailable } from './zstd.mjs';
 
 const LF = 0x0a;
 const LF_BYTES = Buffer.from('\n');
@@ -202,7 +202,7 @@ async function mapLimit(items, limit, fn) {
 }
 
 // An unchanged key costs only the stat. A plain file that only grew is tailed from prior.offset; anything
-// else is read whole, on a parse thread when there is a pool and size <= maxWholeBytes.
+// else is parsed from the start, on a parse thread when available.
 // A read failure returns key null with error: true; stat or open failures throw. A .zst over the cap
 // returns its key: pass it back as `oversizedKey` and it is not decompressed again until it changes.
 export async function readTranscript({
@@ -213,7 +213,7 @@ export async function readTranscript({
   pool = null,
   markers = null,
   open,
-  maxWholeBytes = 64 << 20,
+  maxCompressedBytes = 768 << 20,
   oversizedKey = null,
 }) {
   let st = stat;
@@ -226,9 +226,12 @@ export async function readTranscript({
   if (!st.isFile()) return { status: 'gone', missing: false };
   const key = `${st.mtimeMs}:${st.size}`;
   if (prior && prior.key === key) return { status: 'unchanged' };
+  // Old caches marked large inputs as skipped without trying the streaming decoder.
+  // Retry those once, while retaining skips for files that exceed the decode budget.
+  const skipKey = file.compressed && st.size > MAX_BUFFERED_BYTES ? `stream:${key}` : key;
   if (file.compressed) {
     if (!zstdAvailable()) return { status: 'skipped', reason: 'zstd' };
-    if (st.size > maxWholeBytes || key === oversizedKey) return { status: 'skipped', reason: 'too-large', key };
+    if (st.size > maxCompressedBytes || skipKey === oversizedKey) return { status: 'skipped', reason: 'too-large', key: skipKey };
   }
 
   const fh = await fs.open(file.path, 'r');
@@ -254,7 +257,7 @@ export async function readTranscript({
         });
         return { status: 'read', key, offset, whole, consumer: null, state };
       } catch (error) {
-        if (error?.message === TOO_LARGE) return { status: 'skipped', reason: 'too-large', key };
+        if (error?.message === TOO_LARGE) return { status: 'skipped', reason: 'too-large', key: skipKey };
       }
     }
 
@@ -262,7 +265,7 @@ export async function readTranscript({
     const offset = await readWhole(fh, st.size, file.compressed, markers, consumer);
     return { status: 'read', key, offset, whole, consumer, state: null };
   } catch (error) {
-    if (file.compressed && error?.message === TOO_LARGE) return { status: 'skipped', reason: 'too-large', key };
+    if (file.compressed && error?.message === TOO_LARGE) return { status: 'skipped', reason: 'too-large', key: skipKey };
     // Lines already pushed stay in the consumer; a whole re-read on the next scan keeps them exact.
     return { status: 'read', key: null, offset: 0, whole, consumer, state: null, error: true };
   } finally {
